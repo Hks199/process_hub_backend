@@ -1,0 +1,64 @@
+if (process.env.PROCESS_HUB_ALLOW_LOCAL_TEST !== '1') throw new Error('Explicit local test opt-in required');
+import assert from 'node:assert/strict';
+import bcrypt from 'bcryptjs';
+import { Types } from 'mongoose';
+process.env.MONGODB_URI = 'mongodb://127.0.0.1:27092';
+process.env.PROCESS_DATABASE_NAME = `process_hub_admin_bank_test_${process.pid}`;
+process.env.MANAGEMENT_DATABASE_NAME = 'management_admin_bank_test';
+process.env.JWT_SECRET = 'local-admin-bank-test-secret-at-least-32-characters';
+process.env.LOG_LEVEL = 'silent';
+const { connectDatabase, disconnectDatabase } = await import('../dist/database/connection.js');
+const { ProcessUserModel } = await import('../dist/process/process-user.model.js');
+const { ProcessCaseModel } = await import('../dist/process/process-case.model.js');
+const { app } = await import('../dist/app.js');
+await connectDatabase();
+let server;
+try {
+  const passwordHash = await bcrypt.hash('password-test-123', 4);
+  const users = {};
+  for (const role of ['MD', 'AE', 'BE', 'BH', 'OH', 'DISCOM']) users[role] = await ProcessUserModel.create({ name: role, email: `${role.toLowerCase()}@example.test`, role, passwordHash });
+  const other = await ProcessUserModel.create({ name: 'Other BE', email: 'other@example.test', role: 'BE', passwordHash });
+  const item = await ProcessCaseModel.create({ customer: new Types.ObjectId(), status: 'BANK_LOAN', assignedAE: users.AE._id, assignedBE: users.BE._id });
+  const nameChange = await ProcessCaseModel.create({ customer: new Types.ObjectId(), status: 'NAME_CHANGE', assignedAE: users.AE._id });
+  server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  async function request(path, token, body, method = body ? 'POST' : 'GET') {
+    const response = await fetch(base + path, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    return { status: response.status, data: await response.json() };
+  }
+  async function login(email) { const r = await request('/api/auth/login', null, { email, password: 'password-test-123' }); assert.equal(r.status, 200); return r.data.token; }
+  const be = await login('be@example.test'), wrong = await login('other@example.test'), ae = await login('ae@example.test'), oh = await login('oh@example.test'), discom = await login('discom@example.test');
+  const bank = `/api/cases/${item.id}/bank-progress`;
+  assert.equal((await request(bank, wrong, { status: 'DOCUMENT_PREPARATION' }, 'PUT')).status, 404);
+  assert.equal((await request(bank, ae, { status: 'DOCUMENT_PREPARATION' }, 'PUT')).status, 403);
+  assert.equal((await request(bank, be, { status: 'LOAN_APPROVED' }, 'PUT')).status, 400);
+  assert.equal((await request(bank, be, { status: 'DOCUMENT_PREPARATION', password: 'do-not-store' }, 'PUT')).status, 400);
+  assert.equal((await request(bank, be, { status: 'DOCUMENT_PREPARATION', bankName: 'Example Bank' }, 'PUT')).status, 200);
+  assert.equal((await request(bank, be, { status: 'DOCUMENT_SENT_TO_BANK' }, 'PUT')).status, 200);
+  assert.equal((await request(bank, be, { status: 'LOAN_REJECTED' }, 'PUT')).status, 400);
+  assert.equal((await request(bank, be, { status: 'LOAN_IN_PROCESS', expectedDisbursementDate: '2026-02-30' }, 'PUT')).status, 400);
+  assert.equal((await request(bank, be, { status: 'LOAN_IN_PROCESS', expectedDisbursementDate: '2026-12-31' }, 'PUT')).status, 200);
+  assert.equal((await request(bank, be, { status: 'LOAN_REJECTED', remark: 'Correct the application' }, 'PUT')).status, 200);
+  const blockedPayment = await request(`/api/cases/${item.id}/transition`, be, { status: 'DISBURSEMENT_SUBMITTED', utr: 'TEST-1', loanAmount: 100, disbursementAmount: 50 });
+  assert.equal(blockedPayment.status, 400);
+  assert.match(blockedPayment.data.error, /rejected loan/i);
+  assert.equal((await request(bank, be, { status: 'DOCUMENT_PREPARATION' }, 'PUT')).status, 200);
+  const followPath = `/api/cases/${item.id}/follow-ups`;
+  assert.equal((await request(followPath, ae, { kind: 'BANK', dueDate: '2026-12-31', note: 'Bank call' })).status, 403);
+  const created = await request(followPath, be, { kind: 'BANK', dueDate: '2026-12-31', note: 'Bank call' });
+  assert.equal(created.status, 201);
+  const followId = created.data.followUps[0]._id;
+  assert.equal((await request(`${followPath}/${followId}/complete`, be, {})).status, 200);
+  const discomDone = await request(`/api/cases/${nameChange.id}/transition`, discom, { status: 'NAME_MODIFICATION_DONE' });
+  assert.equal(discomDone.status, 200);
+  const notifications = await request('/api/notifications', ae);
+  assert.ok(notifications.data.items.some(notification => notification.caseId === nameChange.id && notification.message.includes('name modification done')));
+  await ProcessCaseModel.updateOne({ _id: item._id }, { $set: { status: 'DISBURSEMENT_DONE' } });
+  const visible = await request(`/api/cases/${item.id}`, oh);
+  assert.equal(visible.status, 200);
+  assert.equal(visible.data.bankProgress, undefined);
+  assert.equal(visible.data.followUps.length, 0);
+  assert.equal(visible.data.history.some(entry => entry.kind === 'BANK_PROGRESS' || entry.kind === 'FOLLOW_UP'), false);
+  assert.ok(other.id);
+  console.log('Bank progress, follow-up, access isolation and name-change handoff checks passed');
+} finally { if (server) await new Promise(resolve => server.close(resolve)); await disconnectDatabase(); }

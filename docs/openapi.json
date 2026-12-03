@@ -1,0 +1,30 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Process Hub API — core operations",
+    "version": "1.0.0",
+    "description": "Partial contract for core operations. See api.md, src/routes/ and src/controllers/ for remaining endpoints and validation."
+  },
+  "servers": [{ "url": "/api/v1" }],
+  "security": [{ "bearerAuth": [] }],
+  "components": {
+    "securitySchemes": { "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" } },
+    "parameters": {
+      "CaseId": { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[a-fA-F0-9]{24}$" } }
+    },
+    "schemas": {
+      "Error": { "type": "object", "required": ["error", "code", "requestId"], "properties": { "error": { "type": "string" }, "code": { "type": "string" }, "requestId": { "type": "string" } } },
+      "Transition": { "type": "object", "required": ["status"], "properties": { "status": { "type": "string", "description": "Server-allowed target stage." }, "expectedVersion": { "type": "integer", "minimum": 0 }, "remark": { "type": "string" }, "utr": { "type": "string" }, "loanAmount": { "oneOf": [{ "type": "number" }, { "type": "string" }] }, "disbursementAmount": { "oneOf": [{ "type": "number" }, { "type": "string" }] }, "attachmentKeys": { "type": "array", "items": { "type": "string" } }, "stageDetails": { "type": "object" }, "subsidyDetails": { "type": "object" } } }
+    }
+  },
+  "paths": {
+    "/auth/login": { "post": { "security": [], "summary": "Sign in", "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["identifier", "password"], "properties": { "identifier": { "type": "string" }, "password": { "type": "string", "format": "password" } } } } } }, "responses": { "200": { "description": "Bearer token and user" }, "401": { "description": "Invalid credentials or account locked" }, "429": { "description": "Rate limited" } } } },
+    "/me": { "get": { "summary": "Get current user", "responses": { "200": { "description": "Authenticated user" }, "401": { "description": "Session missing or expired" } } } },
+    "/cases/page": { "get": { "summary": "List visible cases", "parameters": [{ "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 200 } }, { "name": "cursor", "in": "query", "schema": { "type": "string" } }], "responses": { "200": { "description": "Items and continuation cursor" }, "401": { "description": "Unauthorized" } } } },
+    "/cases/{id}": { "get": { "summary": "Get an accessible case", "parameters": [{ "$ref": "#/components/parameters/CaseId" }], "responses": { "200": { "description": "Case with role-filtered fields" }, "404": { "description": "Not found or not visible" } } } },
+    "/cases/{id}/available-actions": { "get": { "summary": "Get advisory actions and case version", "parameters": [{ "$ref": "#/components/parameters/CaseId" }], "responses": { "200": { "description": "Current version, transitions and responsible roles" }, "404": { "description": "Not found or not visible" } } } },
+    "/cases/{id}/transition": { "post": { "summary": "Request a case transition", "description": "The server rechecks role, case scope, assignments and stage prerequisites. Retry an interrupted request with the same key and payload.", "parameters": [{ "$ref": "#/components/parameters/CaseId" }, { "name": "Idempotency-Key", "in": "header", "schema": { "type": "string", "maxLength": 128 } }], "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Transition" } } } }, "responses": { "200": { "description": "Updated case" }, "400": { "description": "Invalid transition or missing prerequisites" }, "403": { "description": "Not permitted" }, "404": { "description": "Case not visible" }, "409": { "description": "Concurrent update, duplicate UTR or conflicting idempotency key" } } } },
+    "/dashboard": { "get": { "summary": "Get scoped stage and follow-up counts", "parameters": [{ "name": "from", "in": "query", "schema": { "type": "string", "format": "date" } }, { "name": "to", "in": "query", "schema": { "type": "string", "format": "date" } }, { "name": "status", "in": "query", "schema": { "type": "string" } }], "responses": { "200": { "description": "Scoped totals and role-filtered finance summary" } } } }
+  }
+}
+

@@ -1,0 +1,64 @@
+if (process.env.PROCESS_HUB_ALLOW_LOCAL_TEST !== '1') throw new Error('Explicit local test opt-in required');
+import assert from 'node:assert/strict';
+import bcrypt from 'bcryptjs';
+import { Types } from 'mongoose';
+process.env.MONGODB_URI = 'mongodb://127.0.0.1:27092';
+process.env.PROCESS_DATABASE_NAME = `process_hub_subsidy_test_${process.pid}`;
+process.env.MANAGEMENT_DATABASE_NAME = 'management_subsidy_test';
+process.env.JWT_SECRET = 'local-subsidy-test-secret-at-least-32-characters';
+process.env.LOG_LEVEL = 'silent';
+const { connectDatabase, disconnectDatabase } = await import('../dist/database/connection.js');
+const { ProcessUserModel } = await import('../dist/process/process-user.model.js');
+const { ProcessCaseModel } = await import('../dist/process/process-case.model.js');
+const { app } = await import('../dist/app.js');
+await connectDatabase();
+let server;
+try {
+  await ProcessCaseModel.createIndexes();
+  const passwordHash = await bcrypt.hash('password-test-123', 4), users = {};
+  for (const role of ['AH', 'AE', 'BH', 'BE']) users[role] = await ProcessUserModel.create({ name: role, email: `${role.toLowerCase()}@example.test`, role, passwordHash });
+  await ProcessUserModel.create({ name: 'Other BE', email: 'other@example.test', role: 'BE', passwordHash });
+  const item = await ProcessCaseModel.create({ customer: new Types.ObjectId(), customerSource: 'PROCESS', status: 'GENERATION_METER_ON', assignedAE: users.AE._id, assignedBE: users.BE._id, metering: { generationMeterSerialNumber: 'METER-1' }, loanAmount: 100, loanAmountPaise: 10000, utrKeys: ['FIRST-UTR'], disbursements: [{ amount: 40, amountPaise: 4000, utr: 'FIRST-UTR' }] });
+  const full = await ProcessCaseModel.create({ customer: new Types.ObjectId(), customerSource: 'PROCESS', status: 'GENERATION_METER_ON', assignedBE: users.BE._id, loanAmount: 100, loanAmountPaise: 10000, utrKeys: ['FULL-UTR'], disbursements: [{ amount: 100, amountPaise: 10000, utr: 'FULL-UTR' }] });
+  server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  async function request(path, token, body, method = body ? 'POST' : 'GET') {
+    const response = await fetch(base + path, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    return { status: response.status, data: response.status === 204 ? null : await response.json() };
+  }
+  async function login(email) { const r = await request('/api/auth/login', null, { email, password: 'password-test-123' }); assert.equal(r.status, 200); return r.data.token; }
+  const ah = await login('ah@example.test'), ae = await login('ae@example.test'), bh = await login('bh@example.test'), be = await login('be@example.test'), other = await login('other@example.test');
+  const root = `/api/cases/${item.id}`;
+  assert.equal((await request(`${root}/transition`, ae, { status: 'SENT_FOR_SUBSIDY' })).status, 400);
+  assert.equal((await request(`${root}/transition`, ah, { status: 'SENT_FOR_SUBSIDY', subsidyDetails: { expectedAmount: '10.999' } })).status, 400);
+  const sent = await request(`${root}/transition`, ah, { status: 'SENT_FOR_SUBSIDY', subsidyDetails: { applicationReference: 'APP-1', submittedDate: '2026-12-01', expectedAmount: '45.50' } });
+  assert.equal(sent.status, 200); assert.equal(sent.data.subsidy.expectedAmountPaise, 4550);
+  assert.equal((await request(root, bh)).status, 404);
+  const adminOnly = await request(root, ae); assert.equal(adminOnly.status, 200); assert.equal(adminOnly.data.subsidy, undefined);
+  assert.equal(adminOnly.data.history.find(entry => entry.toStatus === 'SENT_FOR_SUBSIDY').after, undefined);
+  assert.equal((await request(`${root}/documents/SUBSIDY_PROOF/link`, ah, { url: 'https://drive.google.com/open?id=subsidy' }, 'PUT')).status, 200);
+  assert.equal((await request(`${root}/transition`, ah, { status: 'SUBSIDY_IN_PROCESS' })).status, 200);
+  assert.equal((await request(`${root}/transition`, ah, { status: 'SUBSIDY_DONE', subsidyDetails: { completionDate: '2026-11-30' } })).status, 400);
+  const done = await request(`${root}/transition`, ah, { status: 'SUBSIDY_DONE', subsidyDetails: { completionDate: '2026-12-03', actualAmount: '40.25' } });
+  assert.equal(done.status, 200); assert.equal(done.data.subsidy.actualAmountPaise, 4025); assert.equal(done.data.financialSummary.remainingPaise, 6000);
+  const notifications = await request('/api/notifications', bh);
+  assert.ok(notifications.data.items.some(n => n.caseId === item.id && n.message.includes('subsidy done')));
+  assert.equal((await request(root, other)).status, 404);
+  const submitted = await request(`${root}/transition`, be, { status: 'DISBURSEMENT_SUBMITTED', utr: 'SECOND-UTR', loanAmount: 100, disbursementAmount: 60 });
+  assert.equal(submitted.status, 200); assert.equal(submitted.data.subsidy.status, 'DONE');
+  assert.equal((await request(`${root}/transition`, bh, { status: 'DISBURSEMENT_REJECTED', remark: 'Correct amount' })).status, 200);
+  assert.equal((await request(`${root}/transition`, be, { status: 'DISBURSEMENT_SUBMITTED', utr: 'SECOND-UTR', loanAmount: 100, disbursementAmount: 60 })).status, 200);
+  const finished = await request(`${root}/transition`, bh, { status: 'DISBURSEMENT_DONE' });
+  assert.equal(finished.status, 200); assert.equal(finished.data.status, 'SUBSIDY_DONE');
+  assert.equal(finished.data.subsidy.status, 'DONE'); assert.equal(finished.data.financialSummary.remainingPaise, 0);
+  assert.equal(finished.data.metering.generationMeterSerialNumber, 'METER-1');
+  assert.equal((await request(`${root}/transition`, be, { status: 'DISBURSEMENT_SUBMITTED', utr: 'THIRD', loanAmount: 100, disbursementAmount: 1 })).status, 400);
+  const fullRoot = `/api/cases/${full.id}`;
+  assert.equal((await request(`${fullRoot}/transition`, ah, { status: 'SENT_FOR_SUBSIDY' })).status, 200);
+  assert.equal((await request(`${fullRoot}/transition`, ah, { status: 'SUBSIDY_DONE' })).status, 200);
+  const noBankTask = await request(`${fullRoot}/available-actions`, be);
+  assert.deepEqual(noBankTask.data.availableTransitions, []);
+  const bankAlerts = await request('/api/notifications', bh);
+  assert.equal(bankAlerts.data.items.some(n => n.caseId === full.id && n.message.includes('subsidy done')), false);
+  console.log('Subsidy tracking, scoped handoff and remaining-loan checks passed');
+} finally { if (server) await new Promise(resolve => server.close(resolve)); await disconnectDatabase(); }

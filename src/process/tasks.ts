@@ -1,0 +1,22 @@
+import type { ProcessRole } from './roles.js';
+import type { ProcessStatus } from './workflow.js';
+
+/** Current responsibility only; historical tasks remain in case history. */
+const owners: Record<ProcessStatus, ProcessRole[]> = {
+  ADMIN_REVIEW: ['AH', 'AE'], LOGIN_DONE: ['AH', 'AE'], NAME_CHANGE: ['DISCOM'], NAME_MODIFICATION_DONE: ['AH', 'AE'],
+  BANK_LOAN: ['BH', 'BE'], DISBURSEMENT_SUBMITTED: ['BH'], DISBURSEMENT_REJECTED: ['BE'], DISBURSEMENT_DONE: ['OH'],
+  SEND_TO_VENDOR: ['VDR'], MATERIAL_NOT_AVAILABLE: ['VDR'], MATERIAL_DISPATCHED: ['OH', 'OE'], INSTALLATION_HOLD: ['OE'],
+  INSTALLATION_IN_PROCESS: ['OE'], INSTALLATION_DONE: ['VDR'], DCR_DONE: ['DISCOM'], NET_METERING_IN_PROCESS: ['DISCOM'],
+  NET_METERING_DONE: ['DISCOM'], GENERATION_METER_SENT_TO_OH: ['OH'], GENERATION_METER_INSTALLED: ['DISCOM'],
+  INSPECTION_DONE: ['DISCOM'], GENERATION_METER_ON: ['AH'], SENT_FOR_SUBSIDY: ['AH'], SUBSIDY_IN_PROCESS: ['AH'], SUBSIDY_DONE: []
+};
+
+export function currentResponsibleRoles(status: ProcessStatus, outstanding: boolean): ProcessRole[] {
+  if (status === 'SUBSIDY_DONE' && outstanding) return ['BH', 'BE'];
+  return [...(owners[status] ?? [])];
+}
+
+export function currentDepartments(status: ProcessStatus, outstanding: boolean): string[] {
+  const departments: Partial<Record<ProcessRole, string>> = { AH: 'ADMIN', AE: 'ADMIN', BH: 'BANK', BE: 'BANK', OH: 'OPERATIONS', OE: 'OPERATIONS', VDR: 'VENDOR', DISCOM: 'DISCOM' };
+  return [...new Set(currentResponsibleRoles(status, outstanding).map(role => departments[role]).filter((value): value is string => !!value))];
+}

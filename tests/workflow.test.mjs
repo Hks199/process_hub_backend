@@ -1,0 +1,173 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { loginSelector, normalizeMobile, normalizeEmployeeId } from '../dist/process/identity.js';
+import { currentDepartments, currentResponsibleRoles } from '../dist/process/tasks.js';
+import { loanSummary } from '../dist/process/money.js';
+import { matchesFileSignature } from '../dist/process/file-signature.js';
+import { parseMeteringDetails } from '../dist/process/metering.js';
+import { parseSubsidyDetails } from '../dist/process/subsidy.js';
+
+test('subsidy details are stage-bound and amounts use exact paise', () => {
+  assert.equal(parseSubsidyDetails('SENT_FOR_SUBSIDY', { expectedAmount: '45.50' }).expectedAmountPaise, 4550);
+  assert.throws(() => parseSubsidyDetails('SUBSIDY_DONE', { expectedAmount: '10' }));
+  assert.throws(() => parseSubsidyDetails('SUBSIDY_DONE', { actualAmount: '1.001' }));
+  assert.throws(() => parseSubsidyDetails('SUBSIDY_DONE', { completionDate: '2026-02-30' }));
+});
+
+test('metering details accept only fields for the selected stage and valid dates', () => {
+  assert.equal(parseMeteringDetails('DCR_DONE', { dcrCertificateNumber: ' DCR-1 ' }).dcrCertificateNumber, 'DCR-1');
+  assert.throws(() => parseMeteringDetails('DCR_DONE', { inspectionReference: 'wrong-stage' }));
+  assert.throws(() => parseMeteringDetails('INSPECTION_DONE', { inspectionDate: '2026-02-30' }));
+});
+
+test('installation uploads reject files that do not match their declared type', () => {
+  const png = Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]);
+  assert.equal(matchesFileSignature(png, 'image/png'), true);
+  assert.equal(matchesFileSignature(png, 'image/jpeg'), false);
+  assert.equal(matchesFileSignature(Buffer.from('not an image'), 'image/png'), false);
+});
+
+test('installation hold requires a reason', () => {
+  const hold = { from: 'INSTALLATION_IN_PROCESS', to: 'INSTALLATION_HOLD', role: 'OE', assigned: true };
+  assert.throws(() => validateTransition(hold), /hold reason/i);
+  assert.doesNotThrow(() => validateTransition({ ...hold, remark: 'Waiting for access' }));
+});
+
+test('loan summary distinguishes pending and verified disbursements', () => {
+  assert.equal(loanSummary(300, 0, 100).disbursementStatus, 'NOT_DISBURSED');
+  assert.equal(loanSummary(300, 100, 100).remainingPaise, 200);
+  assert.equal(loanSummary(300, 300, 0).disbursementStatus, 'FULLY_DISBURSED');
+  assert.throws(() => loanSummary(300, 250, 100));
+});
+
+test('current departments reflect stage and outstanding loan', () => {
+  assert.deepEqual(currentDepartments('BANK_LOAN', true), ['BANK']);
+  assert.deepEqual(currentResponsibleRoles('SUBSIDY_DONE', true), ['BH', 'BE']);
+  assert.deepEqual(currentDepartments('SUBSIDY_DONE', false), []);
+});
+
+test('login identifiers are normalized and invalid selectors are rejected', () => {
+  assert.deepEqual(loginSelector(' Person@Example.COM '), { email: 'person@example.com' });
+  assert.deepEqual(loginSelector('+91 98765 43210'), { mobile: '+919876543210' });
+  assert.deepEqual(loginSelector('emp-123'), { employeeId: 'EMP-123' });
+  assert.equal(loginSelector({ $ne: null }), null);
+  assert.equal(normalizeMobile('bad number'), null);
+  assert.equal(normalizeEmployeeId('bad/id'), null);
+});
+import { availableTransitions, validateTransition } from '../dist/process/workflow.js';
+import { canManageDynamicValues } from '../dist/process/roles.js';
+import { caseVisibility, isAssigned } from '../dist/process/access.js';
+import { validNewPassword } from '../dist/process/password.js';
+import { decodeCaseCursor, encodeCaseCursor } from '../dist/process/pagination.js';
+import { toPaise, verifiedPaise } from '../dist/process/money.js';
+import { bankDocumentReadiness, REQUIRED_BANK_DOCUMENTS } from '../dist/process/document-readiness.js';
+import { Types } from 'mongoose';
+
+test('only MD controls dynamic values', () => {
+  assert.equal(canManageDynamicValues('MD'), true);
+  assert.equal(canManageDynamicValues('PC'), false);
+});
+
+test('new passwords cannot be silently truncated by bcrypt', () => {
+  assert.equal(validNewPassword('short'), false);
+  assert.equal(validNewPassword('a'.repeat(72)), true);
+  assert.equal(validNewPassword('a'.repeat(73)), false);
+  assert.equal(validNewPassword('password-' + '\u00e9'.repeat(32)), false);
+});
+
+test('case pagination cursors round-trip and reject malformed values', () => {
+  const date = new Date('2026-01-02T03:04:05.000Z');
+  const id = new Types.ObjectId('aaaaaaaaaaaaaaaaaaaaaaaa');
+  const cursor = decodeCaseCursor(encodeCaseCursor(date, id));
+  assert.equal(cursor.updatedAt.toISOString(), date.toISOString());
+  assert.equal(cursor.id.toString(), id.toString());
+  assert.equal(decodeCaseCursor(undefined), undefined);
+  assert.throws(() => decodeCaseCursor('bad!'));
+  assert.throws(() => decodeCaseCursor(Buffer.from('{"updatedAt":"bad","id":"aaaaaaaaaaaaaaaaaaaaaaaa"}').toString('base64url')));
+});
+
+test('case visibility restricts executives to their own assignments and relevant stages', () => {
+  assert.deepEqual(caseVisibility('AE', 'user-1'), { assignedAE: 'user-1' });
+  const bankScope = caseVisibility('BE', 'user-2');
+  assert.equal(bankScope.assignedBE, 'user-2');
+  assert.ok(bankScope.status.$in.includes('BANK_LOAN'));
+  assert.ok(!bankScope.status.$in.includes('ADMIN_REVIEW'));
+  assert.deepEqual(caseVisibility('MD', 'user-3'), {});
+  assert.deepEqual(caseVisibility('AH', 'user-4'), {});
+});
+
+test('assignment checks use the specific role and acting user', () => {
+  const assignments = { assignedAE: 'ae-1', assignedBE: 'be-1', assignedOE: 'oe-1', assignedVendor: 'vendor-1' };
+  assert.equal(isAssigned('AE', 'ae-1', assignments), true);
+  assert.equal(isAssigned('BE', 'ae-1', assignments), false);
+  assert.equal(isAssigned('VDR', 'vendor-1', assignments), true);
+  assert.equal(isAssigned('OE', 'missing', assignments), false);
+  assert.equal(isAssigned('OH', 'head-1', assignments), true);
+});
+
+test('available next stages respect role, assignment and outstanding loan', () => {
+  assert.deepEqual(availableTransitions('ADMIN_REVIEW', 'AE', false, false), []);
+  assert.deepEqual(availableTransitions('ADMIN_REVIEW', 'AE', true, false), ['LOGIN_DONE', 'NAME_CHANGE']);
+  assert.deepEqual(availableTransitions('SUBSIDY_DONE', 'BE', true, false), []);
+  assert.deepEqual(availableTransitions('SUBSIDY_DONE', 'BE', true, true), ['DISBURSEMENT_SUBMITTED']);
+});
+
+test('executive must be assigned and cannot skip a stage', () => {
+  assert.throws(() => validateTransition({ from: 'ADMIN_REVIEW', to: 'LOGIN_DONE', role: 'AE', assigned: false }));
+  assert.throws(() => validateTransition({ from: 'ADMIN_REVIEW', to: 'BANK_LOAN', role: 'AE', assigned: true }));
+  assert.doesNotThrow(() => validateTransition({ from: 'ADMIN_REVIEW', to: 'LOGIN_DONE', role: 'AE', assigned: true }));
+});
+
+test('DISCOM completes name modification before admin sends the case to bank', () => {
+  assert.doesNotThrow(() => validateTransition({ from: 'NAME_CHANGE', to: 'NAME_MODIFICATION_DONE', role: 'DISCOM', assigned: false }));
+  assert.doesNotThrow(() => validateTransition({ from: 'NAME_MODIFICATION_DONE', to: 'BANK_LOAN', role: 'AH', assigned: false }));
+});
+
+test('bank submission requires a UTR and valid amounts; BH verifies', () => {
+  const submission = { from: 'BANK_LOAN', to: 'DISBURSEMENT_SUBMITTED', role: 'BE', assigned: true };
+  assert.throws(() => validateTransition(submission));
+  assert.throws(() => validateTransition({ ...submission, utr: 'UTR-1', loanAmount: 100, disbursementAmount: 101 }));
+  assert.doesNotThrow(() => validateTransition({ ...submission, utr: 'UTR-1', loanAmount: 100, disbursementAmount: 50 }));
+  assert.throws(() => validateTransition({ from: 'DISBURSEMENT_SUBMITTED', to: 'DISBURSEMENT_DONE', role: 'BE', assigned: true }));
+  assert.doesNotThrow(() => validateTransition({ from: 'DISBURSEMENT_SUBMITTED', to: 'DISBURSEMENT_DONE', role: 'BH', assigned: true }));
+});
+
+test('rupee values use exact paise and reject fractional paise or unsafe amounts', () => {
+  assert.equal(toPaise('0.10') + toPaise('0.20'), toPaise('0.30'));
+  assert.equal(toPaise('200000'), 20_000_000);
+  assert.equal(verifiedPaise([{ amount: 0.1 }, { amount: 0.2, amountPaise: 20 }]), 30);
+  for (const invalid of ['0.001', '-1', '', '1e3', '90071992547410', null, true]) assert.throws(() => toPaise(invalid));
+});
+
+test('bank routing requires all six current documents to be verified', () => {
+  const docs = REQUIRED_BANK_DOCUMENTS.map((documentType, i) => ({ _id: `doc-${i}`, documentType }));
+  const reviews = docs.map(d => ({ document: d._id, decision: 'VERIFIED' }));
+  assert.equal(bankDocumentReadiness([], docs, reviews).ready, true);
+  assert.deepEqual(bankDocumentReadiness([], docs.slice(1), reviews).missing, ['AADHAAR_FRONT']);
+  const replacement = { _id: 'new-pan', documentType: 'PAN' };
+  assert.deepEqual(bankDocumentReadiness(docs, [replacement], reviews).unverified, ['PAN']);
+  assert.equal(bankDocumentReadiness(docs, [replacement], [...reviews, { document: 'new-pan', decision: 'VERIFIED' }]).ready, true);
+  assert.equal(bankDocumentReadiness([], docs, [...reviews, { document: 'doc-0', decision: 'REJECTED' }]).ready, false);
+});
+
+test('installation and DCR require attachments and material shortage requires a remark', () => {
+  assert.throws(() => validateTransition({ from: 'INSTALLATION_IN_PROCESS', to: 'INSTALLATION_DONE', role: 'OE', assigned: true }));
+  assert.throws(() => validateTransition({ from: 'INSTALLATION_IN_PROCESS', to: 'INSTALLATION_DONE', role: 'OE', assigned: true, attachmentKeys: Array.from({ length: 19 }, (_, i) => `photo-${i}`) }));
+  assert.doesNotThrow(() => validateTransition({ from: 'INSTALLATION_IN_PROCESS', to: 'INSTALLATION_DONE', role: 'OE', assigned: true, attachmentKeys: Array.from({ length: 20 }, (_, i) => `photo-${i}`) }));
+  assert.throws(() => validateTransition({ from: 'INSTALLATION_IN_PROCESS', to: 'INSTALLATION_DONE', role: 'OE', assigned: true, minimumInstallationPhotos: 25, attachmentKeys: Array.from({ length: 20 }, (_, i) => `photo-${i}`) }));
+  assert.throws(() => validateTransition({ from: 'INSTALLATION_DONE', to: 'DCR_DONE', role: 'VDR', assigned: true }));
+  assert.throws(() => validateTransition({ from: 'SEND_TO_VENDOR', to: 'MATERIAL_NOT_AVAILABLE', role: 'VDR', assigned: true }));
+});
+
+test('bank rejection requires a reason and returns the payment for resubmission', () => {
+  const rejection = { from: 'DISBURSEMENT_SUBMITTED', to: 'DISBURSEMENT_REJECTED', role: 'BH', assigned: true };
+  assert.throws(() => validateTransition(rejection));
+  assert.doesNotThrow(() => validateTransition({ ...rejection, remark: 'Incorrect UTR' }));
+  assert.doesNotThrow(() => validateTransition({ from: 'DISBURSEMENT_REJECTED', to: 'DISBURSEMENT_SUBMITTED', role: 'BE', assigned: true, utr: 'UTR-1', loanAmount: 100, disbursementAmount: 50 }));
+});
+
+test('post-subsidy bank submission requires an outstanding loan', () => {
+  const submission = { from: 'SUBSIDY_DONE', to: 'DISBURSEMENT_SUBMITTED', role: 'BE', assigned: true, utr: 'UTR-2', loanAmount: 100, disbursementAmount: 50 };
+  assert.throws(() => validateTransition(submission));
+  assert.doesNotThrow(() => validateTransition({ ...submission, hasOutstandingLoan: true }));
+});

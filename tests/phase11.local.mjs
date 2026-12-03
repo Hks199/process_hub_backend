@@ -1,0 +1,67 @@
+if (process.env.PROCESS_HUB_ALLOW_LOCAL_TEST !== '1') throw new Error('Explicit local test opt-in required');
+import assert from 'node:assert/strict';
+import bcrypt from 'bcryptjs';
+import { Types } from 'mongoose';
+import ExcelJS from 'exceljs';
+process.env.MONGODB_URI = 'mongodb://127.0.0.1:27092';
+process.env.PROCESS_DATABASE_NAME = `process_hub_phase11_test_${process.pid}`;
+process.env.MANAGEMENT_DATABASE_NAME = 'management_phase11_test';
+process.env.JWT_SECRET = 'phase-eleven-local-test-secret-with-32-characters';
+process.env.LOG_LEVEL = 'silent';
+const { connectDatabase, disconnectDatabase } = await import('../dist/database/connection.js');
+const { ProcessUserModel } = await import('../dist/process/process-user.model.js');
+const { ProcessCaseModel } = await import('../dist/process/process-case.model.js');
+const { ProcessCustomerModel } = await import('../dist/models/process-customer.model.js');
+const { MasterDataModel } = await import('../dist/models/master-data.model.js');
+const { createOverdueReminders } = await import('../dist/services/overdue-reminders.js');
+const { app } = await import('../dist/app.js');
+await connectDatabase();
+let server;
+try {
+  await MasterDataModel.createIndexes();
+  const passwordHash = await bcrypt.hash('password-test-123', 4), users = {};
+  for (const role of ['MD','PC','AE','BH','OH']) users[role] = await ProcessUserModel.create({ name: role, email: `${role.toLowerCase()}@example.test`, role, passwordHash });
+  const customer = await ProcessCustomerModel.create({ customerName: '=HYPERLINK("bad")', customerCode: 'T-1', mobileNumber: '1234567890', importKey: 'test', district:'Surat',requiredCapacityKW:5,createdBy: users.MD._id });
+  await ProcessCaseModel.create({ customer: customer._id, customerSource: 'PROCESS', status: 'BANK_LOAN', bankProgress:{bankName:'Example Bank'}, assignedAE: users.AE._id, loanAmountPaise: 10000, disbursements: [{amount: 40,amountPaise:4000,utr:'A'}], history:[{kind:'STATUS',actor:users.MD._id,toStatus:'INSTALLATION_DONE',at:new Date('2020-01-01')}], followUps: [{kind:'ADMIN',note:'Call',dueAt:new Date('2020-01-01'),createdBy:users.AE._id},{kind:'BANK',note:'Bank',dueAt:new Date('2020-01-01'),createdBy:users.BH._id}] });
+  await ProcessCaseModel.create({ customer:new Types.ObjectId(), status:'ADMIN_REVIEW' });
+  server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  async function request(path, token, body, method = body ? 'POST' : 'GET') { const response = await fetch(base+path,{method,headers:{...(token?{Authorization:`Bearer ${token}`} : {}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})}); const type=response.headers.get('content-type')||''; return {status:response.status,data:type.includes('json')?await response.json():Buffer.from(await response.arrayBuffer())}; }
+  async function login(role) { const r=await request('/api/auth/login',null,{email:`${role.toLowerCase()}@example.test`,password:'password-test-123'}); assert.equal(r.status,200); return r.data.token; }
+  const md=await login('MD'), pc=await login('PC'), ae=await login('AE'), bh=await login('BH'), oh=await login('OH');
+  let r=await request('/api/dashboard',md); assert.equal(r.status,200); assert.equal(r.data.total,2); assert.equal(r.data.overdueFollowUps,2); assert.deepEqual(r.data.financialSummary,{sanctionedPaise:10000,verifiedPaise:4000,pendingPaise:0,remainingPaise:6000}); assert.ok(r.data.assignedWorkload.some(row=>row.userId===users.AE.id && row.count===1));
+  r=await request('/api/dashboard',ae); assert.equal(r.data.total,1); assert.equal(r.data.overdueFollowUps,1); assert.equal(r.data.financialSummary,undefined); assert.equal(r.data.assignedWorkload,undefined);
+  r=await request('/api/dashboard?status=ADMIN_REVIEW',bh); assert.equal(r.data.total,0);
+  for (const query of ['department=BANK','bank=Example%20Bank','district=Surat&minCapacity=4&maxCapacity=6','installation=DONE','disbursement=PARTIAL',`employee=${users.AE._id}`]) { r=await request('/api/dashboard?'+query,md); assert.equal(r.status,200,query); assert.equal(r.data.total,1,query); }
+  assert.equal((await request('/api/dashboard?bank=Example%20Bank',ae)).status,403);
+  assert.equal((await request('/api/dashboard?department=BANK',ae)).status,403);
+  assert.equal((await request('/api/dashboard?loan=NOT_STARTED',md)).data.total,2);
+  assert.equal((await request('/api/dashboard?district=Other',md)).data.total,0);
+  assert.equal(await createOverdueReminders(new Date('2026-01-01')),2);
+  assert.equal(await createOverdueReminders(new Date('2026-01-01')),0);
+  const aeNotifications=await request('/api/notifications',ae);
+  assert.equal(aeNotifications.data.items.length,1); assert.match(aeNotifications.data.items[0].message,/Admin follow-up/);
+  assert.equal((await request('/api/dashboard?from=2020-02-30',md)).status,400);
+  assert.equal((await request('/api/reports/cases.xlsx',ae)).status,403);
+  r=await request('/api/reports/cases.xlsx',md); assert.equal(r.status,200); const book=new ExcelJS.Workbook(); await book.xlsx.load(r.data); assert.equal(book.worksheets[0].getCell('B2').value, '\'=HYPERLINK("bad")');
+  assert.equal((await request('/api/master-data',pc,{category:'BANK',code:'A',label:'Example'})).status,403);
+  r=await request('/api/master-data',md,{category:'BANK',code:'A',label:'Example',metadata:{branch:'Main'}}); assert.equal(r.status,201); const master=r.data;
+  assert.equal(master.metadata.branch,'Main');
+  assert.equal((await request('/api/master-data',md,{category:'BANK',code:'BAD',label:'Bad',metadata:{nested:{}}})).status,400);
+  assert.equal((await request('/api/master-data',md,{category:'BANK',code:'A',label:'Duplicate'})).status,409);
+  assert.equal((await request(`/api/master-data/${master._id}`,md,{code:'B'},'PATCH')).status,400);
+  assert.equal((await request(`/api/master-data/${master._id}`,md,{isActive:false,expectedVersion:master.__v},'PATCH')).status,200);
+  assert.equal((await request('/api/master-data',ae)).data.length,0);
+  assert.equal((await request('/api/master-data?includeInactive=1',ae)).status,403);
+  assert.equal((await request('/api/master-data?includeInactive=1',pc)).data.length,1);
+  assert.equal((await MasterDataModel.findById(master._id)).history.length,2);
+  const material=await request('/api/master-data',md,{category:'MATERIAL_NAME',code:'PANEL',label:'Panel'}); assert.equal(material.status,201);
+  assert.equal((await request('/api/master-data',md,{category:'MATERIAL_UNIT',code:'PCS',label:'Pieces'})).status,201);
+  const operation=await ProcessCaseModel.create({customer:new Types.ObjectId(),status:'DISBURSEMENT_DONE'});
+  const materialPath=`/api/cases/${operation.id}/materials`;
+  assert.equal((await request(materialPath,oh,{materials:[{name:'Other',unit:'Pieces',quantity:1}]},'PUT')).status,400);
+  assert.equal((await request(materialPath,oh,{materials:[{name:'Panel',unit:'Pieces',quantity:1}]},'PUT')).status,200);
+  assert.equal((await request(`/api/master-data/${material.data._id}`,md,{isActive:false,expectedVersion:material.data.__v},'PATCH')).status,200);
+  assert.equal((await request(materialPath,oh,{materials:[{name:'Panel',unit:'Pieces',quantity:2}]},'PUT')).status,200);
+  console.log('Phase 11 dashboard scope, finance, export and master-data checks passed');
+} finally { if(server) await new Promise(resolve=>server.close(resolve)); await disconnectDatabase(); }

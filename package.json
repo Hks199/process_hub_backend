@@ -1,0 +1,47 @@
+{
+  "name": "process-hub-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "npm run build && node tests/config.test.mjs && node tests/malware.test.mjs && node tests/workflow.test.mjs && node tests/health.test.mjs && node tests/workbook.test.mjs && node tests/routes.test.mjs",
+    "test:integration": "npm run build && node scripts/test-integration.mjs",
+    "start": "node dist/server.js",
+    "dev": "tsx watch src/server.ts",
+    "bootstrap:md": "node dist/bootstrap-md.js",
+    "index:utr": "node dist/initialize-utr-index.js",
+    "initialize:root": "node dist/initialize-root-md.js",
+    "initialize:identities": "node dist/initialize-identity-indexes.js",
+    "initialize:master-data": "node dist/initialize-master-index.js",
+    "initialize:performance": "node dist/initialize-performance-indexes.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.777.0",
+    "@aws-sdk/s3-request-presigner": "^3.777.0",
+    "bcryptjs": "^3.0.2",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "exceljs": "^4.4.0",
+    "express": "^5.1.0",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.1.0",
+    "joi": "^18.3.2",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.12.1",
+    "pino": "^10.4.0",
+    "unzipper": "^0.12.5"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/jsonwebtoken": "^9.0.9",
+    "@types/node": "^22.13.10",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}

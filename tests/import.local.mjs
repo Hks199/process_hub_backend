@@ -1,0 +1,60 @@
+// Run only while a disposable local mongod is listening on 127.0.0.1:27091.
+if (process.env.PROCESS_HUB_ALLOW_LOCAL_TEST !== '1') throw new Error('Explicitly opt in with PROCESS_HUB_ALLOW_LOCAL_TEST=1');
+import assert from 'node:assert/strict';
+import bcrypt from 'bcryptjs';
+import ExcelJS from 'exceljs';
+process.env.MONGODB_URI='mongodb://127.0.0.1:27091';
+process.env.PROCESS_DATABASE_NAME=`process_hub_import_test_${process.pid}`;
+process.env.MANAGEMENT_DATABASE_NAME='management_import_test';
+process.env.JWT_SECRET='local-test-secret-with-at-least-32-characters';
+const {connectDatabase,disconnectDatabase}=await import('../dist/database/connection.js');
+const {app}=await import('../dist/app.js');
+const {ProcessUserModel}=await import('../dist/process/process-user.model.js');
+const {ProcessCaseModel}=await import('../dist/process/process-case.model.js');
+const {ProcessCustomerModel}=await import('../dist/models/process-customer.model.js');
+await connectDatabase();
+let server;
+try{
+ await Promise.all([ProcessUserModel.createIndexes(),ProcessCaseModel.createIndexes(),ProcessCustomerModel.createIndexes()]);
+ await ProcessUserModel.create({name:'Test MD',email:'md@example.test',passwordHash:await bcrypt.hash('password-test-123',4),role:'MD'});
+ await ProcessUserModel.create({name:'Test BE',email:'be@example.test',passwordHash:await bcrypt.hash('password-test-123',4),role:'BE'});
+ const ae1=await ProcessUserModel.create({name:'AE One',email:'ae1@example.test',passwordHash:await bcrypt.hash('password-test-123',4),role:'AE'});
+ const ae2=await ProcessUserModel.create({name:'AE Two',email:'ae2@example.test',passwordHash:await bcrypt.hash('password-test-123',4),role:'AE'});
+ server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});
+ const base=`http://127.0.0.1:${server.address().port}`;
+ async function req(path,method='GET',body,token,headers={}){const r=await fetch(base+path,{method,headers:{...(token?{Authorization:`Bearer ${token}`} : {}),...headers},...(body?{body}: {})});const result=r.status===204?null:await r.json();return {status:r.status,result}}
+ async function login(email){const r=await req('/api/auth/login','POST',JSON.stringify({email,password:'password-test-123'}),null,{'Content-Type':'application/json'});assert.equal(r.status,200);return r.result.token}
+ const md=await login('md@example.test'),be=await login('be@example.test');
+ const template=await fetch(`${base}/api/imports/customers/template`,{headers:{Authorization:`Bearer ${md}`}});assert.equal(template.status,200);assert.ok((await template.arrayBuffer()).byteLength>0);
+ const wb=new ExcelJS.Workbook(),sheet=wb.addWorksheet('Customers');sheet.addRow(['Customer Name','Customer Mobile No.','Capacity','AADHAR CARD FRONT']);sheet.addRow(['Test User','9999999999','2 kW','https://drive.google.com/open?id=original']);
+ const bytes=Buffer.from(await wb.xlsx.writeBuffer()),ct={'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'};
+ const denied=await req('/api/imports/customers/preview','POST',bytes,be,ct);assert.equal(denied.status,403);
+ const preview=await req('/api/imports/customers/preview','POST',bytes,md,ct);assert.equal(preview.status,200);assert.equal(preview.result.rows[0].errors.length,0);
+ const confirm=await req('/api/imports/customers/confirm','POST',bytes,md,{...ct,'x-workbook-sha256':preview.result.sha256});assert.equal(confirm.status,200);assert.equal(confirm.result.results[0].status,'IMPORTED');
+ const job=await req(`/api/imports/customers/jobs/${confirm.result.jobId}`,'GET',null,md);assert.equal(job.status,200);assert.equal(job.result.imported,1);assert.equal(job.result.status,'COMPLETED');
+ assert.equal((await req(`/api/imports/customers/jobs/${confirm.result.jobId}`,'GET',null,be)).status,403);
+ const retry=await req('/api/imports/customers/confirm','POST',bytes,md,{...ct,'x-workbook-sha256':preview.result.sha256});assert.equal(retry.result.results[0].status,'DUPLICATE');
+ const report=await fetch(`${base}/api/imports/customers/jobs/${retry.result.jobId}/errors.csv`,{headers:{Authorization:`Bearer ${md}`}});assert.equal(report.status,200);assert.match(await report.text(),/DUPLICATE/);
+ const listing=await req('/api/cases/page','GET',null,md);assert.equal(listing.result.items[0].customer.customerName,'Test User');assert.equal(listing.result.items[0].documents,undefined);
+ const caseId=listing.result.items[0]._id;
+ const json={'Content-Type':'application/json'};
+ assert.equal((await req(`/api/cases/${caseId}/review`,'POST',JSON.stringify({customerVerified:true}),md,json)).status,200);
+ assert.equal((await req(`/api/cases/${caseId}/assign`,'POST',JSON.stringify({role:'AE',userId:ae1.id}),md,json)).status,200);
+ assert.equal((await req(`/api/cases/${caseId}/assign`,'POST',JSON.stringify({role:'AE',userId:ae2.id}),md,json)).status,400);
+ assert.equal((await req(`/api/cases/${caseId}/assign`,'POST',JSON.stringify({role:'AE',userId:ae2.id,reason:'Workload reassignment'}),md,json)).status,200);
+ const deniedDoc=await req(`/api/cases/${caseId}/documents`,'GET',null,be);assert.equal(deniedDoc.status,403);
+ const docs=await req(`/api/cases/${caseId}/documents`,'GET',null,md);assert.equal(docs.result.length,1);
+ const review=await req(`/api/cases/${caseId}/review`,'POST',JSON.stringify({documentId:docs.result[0]._id,decision:'VERIFIED'}),md,{'Content-Type':'application/json'});assert.equal(review.status,200);
+ const reviewed=await req(`/api/cases/${caseId}/documents`,'GET',null,md);assert.equal(reviewed.result[0].verificationStatus,'VERIFIED');
+ const first=await req(`/api/cases/${caseId}/documents/${docs.result[0]._id}`,'GET',null,md);assert.match(first.result.url,/original/);
+ const bad=await req(`/api/cases/${caseId}/documents/AADHAAR_FRONT/link`,'PUT',JSON.stringify({url:'https://drive.google.com.evil.example/file'}),md,{'Content-Type':'application/json'});assert.equal(bad.status,400);
+ const replacement=await req(`/api/cases/${caseId}/documents/AADHAAR_FRONT/link`,'PUT',JSON.stringify({url:'https://drive.google.com/open?id=replacement'}),md,{'Content-Type':'application/json'});assert.equal(replacement.status,200);
+ const after=await req(`/api/cases/${caseId}/documents`,'GET',null,md);assert.equal(after.result.length,1);assert.notEqual(after.result[0]._id,docs.result[0]._id);
+ assert.equal(after.result[0].verificationStatus,'PENDING');
+ const old=await req(`/api/cases/${caseId}/documents/${docs.result[0]._id}`,'GET',null,md);assert.equal(old.status,404);
+ const latest=await req(`/api/cases/${caseId}/documents/${after.result[0]._id}`,'GET',null,md);assert.match(latest.result.url,/replacement/);
+ const manual=await req('/api/process-customers','POST',JSON.stringify({customerName:'Manual Customer',mobileNumber:'9876543210'}),md,{'Content-Type':'application/json'});assert.equal(manual.status,201);
+ const duplicate=await req('/api/process-customers','POST',JSON.stringify({customerName:'Manual Customer',mobileNumber:'9876543210'}),md,{'Content-Type':'application/json'});assert.equal(duplicate.status,409);
+ assert.equal((await req('/api/process-customers','POST',JSON.stringify({customerName:'Forbidden',mobileNumber:'9876543211'}),be,{'Content-Type':'application/json'})).status,403);
+ console.log('Disposable MongoDB import, duplicate retry, document replacement, and role isolation checks passed.');
+}finally{if(server)await new Promise(resolve=>server.close(resolve));await disconnectDatabase()}

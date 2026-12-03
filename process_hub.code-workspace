@@ -1,0 +1,7 @@
+{
+  "folders": [
+    { "name": "Backend", "path": "." },
+    { "name": "Web app", "path": "../process_hub_webApp" },
+    { "name": "Mobile app", "path": "../process_hub_mobileApp" }
+  ]
+}

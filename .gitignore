@@ -1,0 +1,9 @@
+node_modules/
+.test-mongo/
+dist/
+.env
+.env.*
+!.env.example
+.phase*-mongo-*/
+.phase*-temp/
+.phase*-export/

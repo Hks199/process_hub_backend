@@ -1,0 +1,22 @@
+import { Schema, model } from 'mongoose';
+import { PROCESS_ROLES } from './roles.js';
+
+// Process Hub credentials and role assignments are separate from management employees.
+const processUserSchema = new Schema({
+  name: { type: String, required: true, trim: true, maxlength: 160 },
+  email: { type: String, required: true, lowercase: true, trim: true, unique: true },
+  mobile: { type: String, trim: true },
+  employeeId: { type: String, uppercase: true, trim: true },
+  passwordHash: { type: String, required: true, select: false },
+  role: { type: String, enum: PROCESS_ROLES, required: true },
+  isRoot: { type: Boolean, default: false },
+  isActive: { type: Boolean, default: true },
+  tokenVersion: { type: Number, default: 0, select: false },
+  failedLoginAttempts: { type: Number, default: 0, select: false },
+  lockedUntil: { type: Date, select: false }
+}, { timestamps: true, strict: 'throw' });
+
+processUserSchema.index({ isRoot: 1 }, { name: 'unique_root_md', unique: true, partialFilterExpression: { isRoot: true } });
+processUserSchema.index({ mobile: 1 }, { name: 'unique_user_mobile', unique: true, partialFilterExpression: { mobile: { $type: 'string' } } });
+processUserSchema.index({ employeeId: 1 }, { name: 'unique_user_employee_id', unique: true, partialFilterExpression: { employeeId: { $type: 'string' } } });
+export const ProcessUserModel = model('ProcessUser', processUserSchema, 'process_users');
