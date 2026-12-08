@@ -10,7 +10,7 @@ import { ProcessSettingModel } from '../process/process-setting.model.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
 import { parseSubsidyDetails } from '../process/subsidy.js';
 import { STATUSES,validateTransition,type ProcessStatus } from '../process/workflow.js';
-import { actor,availableCaseActions,bucket,caseResponse,dateOnly,documentReadiness,fail,getCase,getCustomerCase,notifyTransition,s3,text } from './api.shared.js';
+import { actor,availableCaseActions,bucket,caseResponse,dateOnly,documentReadiness,fail,getCase,getCustomerCase,notifyTransition,resolveActivityNames,s3,text } from './api.shared.js';
 
 export const getApiCasesByidAvailableActions: RequestHandler = async (req, res) => { res.json(await availableCaseActions(await getCase(req), actor(req))); };
 
@@ -19,13 +19,15 @@ export const getApiCustomersBycustomerIdAvailableActions: RequestHandler = async
 export const getApiCasesByidTimeline: RequestHandler = async (req, res) => {
   const item = await getCase(req);
   await item.populate('history.actor', 'name role');
-  res.json({ caseId: item.id, items: caseResponse(item, actor(req)).history });
+  const result = await resolveActivityNames(caseResponse(item, actor(req)));
+  res.json({ caseId: item.id, items: result.history });
 };
 
 export const getApiCustomersBycustomerIdTimeline: RequestHandler = async (req, res) => {
   const item = await getCustomerCase(req);
   await item.populate('history.actor', 'name role');
-  res.json({ caseId: item.id, items: caseResponse(item, actor(req)).history });
+  const result = await resolveActivityNames(caseResponse(item, actor(req)));
+  res.json({ caseId: item.id, items: result.history });
 };
 
 export const transitionCase: RequestHandler = async (req, res) => {
@@ -61,6 +63,17 @@ export const transitionCase: RequestHandler = async (req, res) => {
   }
   try { validateTransition({ from: item.status as ProcessStatus, to, role: user.role, assigned, remark: text(req.body?.remark, 1000), utr: text(req.body?.utr, 100), loanAmount, disbursementAmount: amount, attachmentKeys: keys, minimumInstallationPhotos, hasOutstandingLoan: storedLoanPaise > totalPaidPaise }); }
   catch (error) { return fail(400, (error as Error).message); }
+  if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && !item.assignedBE) fail(400, 'Assign a bank executive before submitting documents to the bank');
+  if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && (!item.bankProgress?.status || ['NOT_STARTED', 'DOCUMENT_PREPARATION'].includes(item.bankProgress.status))) item.set('bankProgress.status', 'DOCUMENT_SENT_TO_BANK');
+  let selectedBankVendor: { _id: Types.ObjectId; name: string } | null = null;
+  if (to === 'BANK_LOAN_DONE') {
+    const document = item.documents.find(d => d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && d.scanStatus === 'CLEAN' && d.key);
+    if (!document) fail(400, 'Upload the Digital Approval Letter And Quoatation PDF before completing Bank Loan');
+    if (!Types.ObjectId.isValid(req.body?.vendorId)) fail(400, 'Choose an active vendor');
+    selectedBankVendor = await ProcessUserModel.findOne({ _id: req.body.vendorId, role: 'VDR', isActive: true }).select('name').lean();
+    if (!selectedBankVendor) fail(400, 'Choose an active vendor');
+    item.selectedVendor = selectedBankVendor._id;
+  }
   let stageDetails: Record<string, string | Date>;
   try { stageDetails = parseMeteringDetails(to, req.body?.stageDetails); }
   catch (error) { return fail(400, (error as Error).message); }
@@ -137,7 +150,7 @@ export const transitionCase: RequestHandler = async (req, res) => {
   // A subsequent disbursement after subsidy must not restart installation.
   const finalStatus = to === 'DISBURSEMENT_DONE' && item.history.some(h => h.toStatus === 'SUBSIDY_DONE') ? 'SUBSIDY_DONE' : to;
   item.status = finalStatus;
-  item.history.push({ kind: 'STATUS', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, requestId: res.locals.requestId, ...(keyHash && commandHash ? { idempotencyKeyHash: keyHash, commandHash } : {}), at: new Date(), fromStatus: from, toStatus: finalStatus, remark: text(req.body?.remark, 1000), after: rejected ?? dispatchUpdate ?? (Object.keys(subsidyDetails).length ? { subsidyDetails } : Object.keys(stageDetails).length ? { stageDetails } : to === 'DISBURSEMENT_DONE' ? { verification: 'DISBURSEMENT_DONE' } : undefined) });
+  item.history.push({ kind: 'STATUS', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, requestId: res.locals.requestId, ...(keyHash && commandHash ? { idempotencyKeyHash: keyHash, commandHash } : {}), at: new Date(), fromStatus: from, toStatus: finalStatus, remark: text(req.body?.remark, 1000), after: rejected ?? dispatchUpdate ?? (selectedBankVendor ? { selectedVendor: selectedBankVendor.name } : undefined) ?? (Object.keys(subsidyDetails).length ? { subsidyDetails } : Object.keys(stageDetails).length ? { stageDetails } : to === 'DISBURSEMENT_DONE' ? { verification: 'DISBURSEMENT_DONE' } : undefined) });
   notifyTransition(item, to);
   try { await item.save(); }
   catch (error) {

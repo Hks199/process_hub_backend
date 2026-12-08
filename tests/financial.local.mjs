@@ -19,8 +19,8 @@ try {
   const users = {};
   for (const role of ['MD', 'BE', 'BH', 'OH', 'AH', 'AE']) users[role] = await ProcessUserModel.create({ name: role, email: `${role.toLowerCase()}@example.test`, passwordHash: hash, role, isRoot: role === 'MD' });
   await ProcessUserModel.create({ name: 'Other MD', email: 'other-md@example.test', passwordHash: hash, role: 'MD' });
-  const a = await ProcessCaseModel.create({ customer: new Types.ObjectId(), status: 'BANK_LOAN', assignedBE: users.BE._id });
-  const b = await ProcessCaseModel.create({ customer: new Types.ObjectId(), status: 'BANK_LOAN', assignedBE: users.BE._id });
+  const a = await ProcessCaseModel.create({ customer: new Types.ObjectId(), status: 'DOCUMENT_SUBMITTED_TO_BANK', assignedBE: users.BE._id });
+  const b = await ProcessCaseModel.create({ customer: new Types.ObjectId(), status: 'DOCUMENT_SUBMITTED_TO_BANK', assignedBE: users.BE._id });
   server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
   async function request(path, token, body, method) {
@@ -49,8 +49,8 @@ try {
   assert.equal((await request('/api/notifications', bh)).data.items.find(item => item.id === bankAlert.id).read, true);
   assert.equal((await transition(a.id, md, { status: 'DISBURSEMENT_DONE' })).status, 403);
   assert.equal((await transition(b.id, be, payment)).status, 409);
-  const c = await ProcessCaseModel.create({ customer: new Types.ObjectId(), status: 'BANK_LOAN', assignedBE: users.BE._id });
-  const d = await ProcessCaseModel.create({ customer: new Types.ObjectId(), status: 'BANK_LOAN', assignedBE: users.BE._id });
+  const c = await ProcessCaseModel.create({ customer: new Types.ObjectId(), status: 'DOCUMENT_SUBMITTED_TO_BANK', assignedBE: users.BE._id });
+  const d = await ProcessCaseModel.create({ customer: new Types.ObjectId(), status: 'DOCUMENT_SUBMITTED_TO_BANK', assignedBE: users.BE._id });
   const simultaneous = await Promise.all([transition(c.id, be, { ...payment, utr: 'RACE-1' }), transition(d.id, be, { ...payment, utr: 'RACE-1' })]);
   assert.deepEqual(simultaneous.map(result => result.status).sort(), [200, 409]);
   assert.equal((await transition(a.id, bh, { status: 'DISBURSEMENT_REJECTED' })).status, 400);

@@ -17,6 +17,7 @@ const processCaseSchema = new Schema({
   assignedAE: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   assignedBE: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   assignedOE: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
+  selectedVendor: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   assignedVendor: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   materials: [{ name: { type: String, required: true }, quantity: { type: Number, required: true, min: 0 }, unit: String, specification: { type: String, maxlength: 300 }, brand: { type: String, maxlength: 120 }, remarks: { type: String, maxlength: 500 } }],
   materialRevision: { type: Number, default: 0, min: 0 },

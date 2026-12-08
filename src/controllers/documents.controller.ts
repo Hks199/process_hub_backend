@@ -11,7 +11,7 @@ import { DOCUMENT_TYPES,googleDriveLink } from '../services/workbook.js';
 import { Actor,actor,bucket,fail,getCase,id,requireRole,s3,text } from './api.shared.js';
 
 export const getApiCasesByidDocuments: RequestHandler = async (req, res) => {
-  requireRole(actor(req), 'MD', 'PC', 'AH', 'AE');
+  requireRole(actor(req), 'MD', 'PC', 'AH', 'AE', 'BH', 'BE');
   const item = await getCase(req);
   const management = item.customerSource === 'MANAGEMENT' ? await CustomerDocumentModel.find({ customer: item.customer }).select('documentType fileName mimeType verificationStatus uploadedAt').lean() : [];
   const decisions = new Map((item.adminReview?.documentReviews ?? []).map(review => [review.document.toString(), review.decision]));
@@ -19,7 +19,7 @@ export const getApiCasesByidDocuments: RequestHandler = async (req, res) => {
 };
 
 export const getApiCasesByidDocumentsBydocumentId: RequestHandler = async (req, res) => {
-  requireRole(actor(req), 'MD', 'PC', 'AH', 'AE');
+  requireRole(actor(req), 'MD', 'PC', 'AH', 'AE', 'BH', 'BE');
   const item = await getCase(req);
   const documentId = id(req.params.documentId);
   const own = item.documents.find(d => d._id.toString() === documentId);
@@ -38,6 +38,7 @@ export const getApiCasesByidDocumentsBydocumentId: RequestHandler = async (req, 
 export const putApiCasesByidDocumentsBytypeLink: RequestHandler = async (req, res) => {
   const user = actor(req); requireRole(user, 'MD', 'PC', 'AH', 'AE');
   const item = await getCase(req), type = documentType(req.params.type);
+  if (type === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION') fail(400, 'Upload a PDF for the digital approval letter and quotation');
   let url: string; try { url = googleDriveLink(req.body?.url); } catch (error) { return fail(400, (error as Error).message); }
   res.json(await replaceDocument(item, user, type, { source: 'LINK', url, fileName: type }));
 };
@@ -45,6 +46,7 @@ export const putApiCasesByidDocumentsBytypeLink: RequestHandler = async (req, re
 export const putApiCasesByidDocumentsBytypeContent: RequestHandler = async (req, res) => {
   const user = actor(req); requireRole(user, 'MD', 'PC', 'AH', 'AE');
   const item = await getCase(req), type = documentType(req.params.type), mimeType = req.get('content-type') ?? '', data = req.body;
+  if (type === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && (item.status !== 'BANK_LOAN' || mimeType !== 'application/pdf')) fail(400, 'Upload a PDF while the case is at Bank Loan');
   if (!bucket || !process.env.AWS_REGION) fail(503, 'File storage is not configured');
   if (!Buffer.isBuffer(data) || !data.length) fail(400, 'A file is required');
   if (!matchesFileSignature(data, mimeType)) fail(400, 'File content does not match its declared type');

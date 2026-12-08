@@ -6,6 +6,7 @@ import { appConfig } from '../config/env.config.js';
 import { CustomerDocumentModel } from '../models/customer-document.model.js';
 import { CustomerModel } from '../models/customer.model.js';
 import { ProcessCustomerModel } from '../models/process-customer.model.js';
+import { ProcessUserModel } from '../process/process-user.model.js';
 import { caseVisibility,isAssigned } from '../process/access.js';
 import { bankDocumentReadiness } from '../process/document-readiness.js';
 import { loanSummary,toPaise,verifiedPaise } from '../process/money.js';
@@ -84,6 +85,29 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
   return result;
 }
 
+/** Resolve legacy assignment references after case visibility and history redaction. */
+export async function resolveActivityNames<T extends { history: { kind: string; before?: unknown; after?: unknown }[] }>(result: T): Promise<T> {
+  const entries = result.history.filter(entry => entry.kind === 'ASSIGNMENT');
+  const ids = new Set<string>();
+  for (const entry of entries) for (const value of [entry.before, entry.after]) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const data = value as Record<string, unknown>;
+    if (typeof data.userName === 'string' && data.userName.trim()) continue;
+    const id = data.userId == null ? '' : String(data.userId);
+    if (/^[a-fA-F0-9]{24}$/.test(id)) ids.add(id);
+  }
+  const users = ids.size ? await ProcessUserModel.find({ _id: { $in: [...ids] } }).select('name').lean() : [];
+  const names = new Map(users.map(user => [user._id.toString(), user.name]));
+  for (const entry of entries) for (const value of [entry.before, entry.after]) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const data = value as Record<string, unknown>;
+    if (typeof data.userName === 'string' && data.userName.trim()) continue;
+    const id = data.userId == null ? '' : String(data.userId);
+    data.userName = id ? names.get(id.toLowerCase()) || 'Unknown user' : 'Unassigned';
+  }
+  return result;
+}
+
 export function notifyCase(item: Awaited<ReturnType<typeof getCase>>, message: string, extraRole?: ProcessRole, targetUser?: Types.ObjectId) {
   const roles = new Set<ProcessRole>(['MD', 'PC', 'AH']);
   if (extraRole) roles.add(extraRole);
@@ -94,7 +118,7 @@ export function notifyCase(item: Awaited<ReturnType<typeof getCase>>, message: s
 
 export function notifyTransition(item: Awaited<ReturnType<typeof getCase>>, status: ProcessStatus) {
   const roleTargets: Partial<Record<ProcessStatus, ProcessRole>> = {
-    NAME_CHANGE: 'DISCOM', BANK_LOAN: 'BH', DISBURSEMENT_SUBMITTED: 'BH', DISBURSEMENT_DONE: 'OH',
+    NAME_CHANGE: 'DISCOM', BANK_LOAN: 'BH', BANK_LOAN_DONE: 'BH', DOCUMENT_SUBMITTED_TO_BANK: 'BH', DISBURSEMENT_SUBMITTED: 'BH', DISBURSEMENT_DONE: 'OH',
     MATERIAL_NOT_AVAILABLE: 'OH', MATERIAL_DISPATCHED: 'OH', INSTALLATION_HOLD: 'OH', INSTALLATION_IN_PROCESS: 'OH', INSTALLATION_DONE: 'OH', DCR_DONE: 'DISCOM',
     GENERATION_METER_SENT_TO_OH: 'OH', GENERATION_METER_INSTALLED: 'DISCOM', GENERATION_METER_ON: 'AH', SUBSIDY_DONE: 'BH'
   };

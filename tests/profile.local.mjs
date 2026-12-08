@@ -22,6 +22,15 @@ try {
  server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});const base=`http://127.0.0.1:${server.address().port}`;
  async function req(path,method='GET',body,token,type){const response=await fetch(base+path,{method,headers:{...(token?{Authorization:`Bearer ${token}`} : {}),...(type?{'Content-Type':type}:{})},...(body!==undefined?{body}: {})});return {status:response.status,data:response.status===204?null:await response.json()}}
  async function login(email){const r=await req('/api/auth/login','POST',JSON.stringify({email,password:'password-test-123'}),null,'application/json');assert.equal(r.status,200);return r.data.token}
+ const origin='http://localhost:5173';
+ const webLogin=await fetch(base+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json','Origin':origin,'X-Process-Hub-Web':'1'},body:JSON.stringify({identifier:'first@example.test',password:'password-test-123'})});
+ assert.equal(webLogin.status,200);assert.equal((await webLogin.json()).token,undefined);const setCookie=webLogin.headers.get('set-cookie');assert.match(setCookie,/HttpOnly/i);assert.match(setCookie,/SameSite=Strict/i);const cookie=setCookie.split(';')[0];
+ const me=await fetch(base+'/api/me',{headers:{Cookie:cookie,Origin:origin}});assert.equal(me.status,200);assert.equal((await me.json()).email,undefined);
+ const bad=await fetch(base+'/api/me/profile',{method:'PATCH',headers:{Cookie:cookie,'Content-Type':'application/json',Origin:'http://evil.test','X-Process-Hub-Request':'1'},body:JSON.stringify({name:'Attack'})});assert.equal(bad.status,403);
+ const absent=await fetch(base+'/api/me/profile',{method:'PATCH',headers:{Cookie:cookie,'Content-Type':'application/json',Origin:origin},body:JSON.stringify({name:'Attack'})});assert.equal(absent.status,403);
+ const good=await fetch(base+'/api/me/profile',{method:'PATCH',headers:{Cookie:cookie,'Content-Type':'application/json',Origin:origin,'X-Process-Hub-Request':'1'},body:JSON.stringify({name:'First'})});assert.equal(good.status,200);
+ const logout=await fetch(base+'/api/logout',{method:'POST',headers:{Cookie:cookie,Origin:origin,'X-Process-Hub-Request':'1'}});assert.equal(logout.status,204);assert.match(logout.headers.get('set-cookie'),/process_hub_session=;/);assert.equal((await fetch(base+'/api/me',{headers:{Cookie:cookie}})).status,401);
+ const badLogin=await fetch(base+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json',Origin:'http://evil.test','X-Process-Hub-Web':'1'},body:JSON.stringify({identifier:'first@example.test',password:'password-test-123'})});assert.equal(badLogin.status,403);
  const one=await login('first@example.test'),two=await login('second@example.test');
  assert.equal((await req('/api/me/profile')).status,401);
  const before=await req('/api/me/profile','GET',undefined,one);assert.equal(before.data.email,'first@example.test');assert.equal(before.data.passwordHash,undefined);assert.equal(before.data.profilePhotoKey,undefined);

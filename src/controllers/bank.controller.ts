@@ -6,7 +6,7 @@ import { actor,caseResponse,dateOnly,fail,getCase,requireRole,text } from './api
 export const putApiCasesByidBankProgress: RequestHandler = async (req, res) => {
   const user = actor(req); requireRole(user, 'MD', 'PC', 'BH', 'BE');
   const item = await getCase(req);
-  if (!['BANK_LOAN', 'DISBURSEMENT_SUBMITTED', 'DISBURSEMENT_REJECTED', 'SUBSIDY_DONE'].includes(item.status)) fail(400, 'Bank processing is unavailable at this stage');
+  if (!['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'DISBURSEMENT_SUBMITTED', 'DISBURSEMENT_REJECTED', 'SUBSIDY_DONE'].includes(item.status)) fail(400, 'Bank processing is unavailable at this stage');
   if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).some(key => !['status', 'bankName', 'branch', 'loanReference', 'expectedDisbursementDate', 'remark'].includes(key))) fail(400, 'Invalid bank progress fields');
   const status: unknown = req.body.status;
   if (typeof status !== 'string' || !BANK_PROGRESS.includes(status as BankProgressStatus)) fail(400, 'Invalid bank progress status');

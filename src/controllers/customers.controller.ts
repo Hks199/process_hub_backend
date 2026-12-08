@@ -10,7 +10,21 @@ import { actor,fail,getCase,requireRole,text } from './api.shared.js';
 export const getApiCustomers: RequestHandler = async (req, res) => {
   requireRole(actor(req), 'MD', 'PC', 'AH');
   const query = text(req.query.q, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  res.json(await CustomerModel.find(query ? { $or: [{ customerName: { $regex: query, $options: 'i' } }, { customerCode: { $regex: query, $options: 'i' } }] } : {}).select('customerName customerCode mobileNumber siteAddress').limit(50).lean());
+  const filter = query ? { $or: [{ customerName: { $regex: query, $options: 'i' } }, { customerCode: { $regex: query, $options: 'i' } }, { mobileNumber: { $regex: query, $options: 'i' } }] } : {};
+  const fields = 'customerName customerCode mobileNumber siteAddress';
+  const [management, process] = await Promise.all([
+    CustomerModel.find(filter).select(fields).sort({ customerName: 1, _id: 1 }).limit(50).lean(),
+    ProcessCustomerModel.find(filter).select(fields).sort({ customerName: 1, _id: 1 }).limit(50).lean()
+  ]);
+  const combined = [...management.map(customer => ({ ...customer, customerSource: 'MANAGEMENT' as const })), ...process.map(customer => ({ ...customer, customerSource: 'PROCESS' as const }))]
+    .sort((a, b) => (a.customerName || '').localeCompare(b.customerName || '') || a._id.toString().localeCompare(b._id.toString())).slice(0, 50);
+  const cases = await ProcessCaseModel.find({ customer: { $in: combined.map(customer => customer._id) } }).select('customer customerSource updatedAt').sort({ updatedAt: -1, _id: -1 }).lean();
+  const caseIds = new Map<string, string>();
+  for (const item of cases) {
+    const key = `${item.customerSource || 'MANAGEMENT'}:${item.customer.toString()}`;
+    if (!caseIds.has(key)) caseIds.set(key, item._id.toString());
+  }
+  res.json(combined.map(customer => ({ ...customer, caseId: caseIds.get(`${customer.customerSource}:${customer._id}`) || null })));
 };
 
 export const postApiProcessCustomers: RequestHandler = async (req, res) => {

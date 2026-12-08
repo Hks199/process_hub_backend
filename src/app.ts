@@ -26,7 +26,7 @@ app.use((req, res, next) => {
   next();
 });
 app.use(helmet());
-app.use(cors({ origin: (origin, done) => done(null, !origin || config.corsOrigins.includes(origin)), exposedHeaders: ['X-Request-Id'] }));
+app.use(cors({ origin: (origin, done) => done(null, !origin || config.corsOrigins.includes(origin)), credentials: true, exposedHeaders: ['X-Request-Id'] }));
 // Keep the original /api routes available while clients migrate to /api/v1.
 app.use((req, _res, next) => { req.url = req.url.replace(/^\/api\/v1(?=\/|\?|$)/, '/api'); next(); });
 app.use('/api', apiLimit);

@@ -37,7 +37,14 @@ import { logger, safeErrorFields } from '../config/logger.js';
 import { jwtSecret, AuthedRequest, actor, id } from '../controllers/api.shared.js';
 
 export const authenticate: RequestHandler = async (req: AuthedRequest, _res, next) => {
-  const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
+  const bearer = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
+  const cookies = (req.headers.cookie || '').split(';').map(part => part.trim());
+  const sessionCookies = cookies.filter(part => part.startsWith('process_hub_session='));
+  const token = bearer || (sessionCookies.length === 1 ? sessionCookies[0]?.slice('process_hub_session='.length) : undefined);
+  if (!bearer && token && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    const origin = req.get('origin') || '';
+    if (req.get('x-process-hub-request') !== '1' || !appConfig().corsOrigins.includes(origin)) return next(Object.assign(new Error('Untrusted origin'), { status: 403 }));
+  }
   if (!token) return next(Object.assign(new Error('Authentication required'), { status: 401 }));
   let payload: jwt.JwtPayload | string;
   try {

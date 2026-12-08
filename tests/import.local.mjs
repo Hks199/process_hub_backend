@@ -25,11 +25,14 @@ const {ProcessUserModel}=await import('../dist/process/process-user.model.js');
 const {ProcessCaseModel}=await import('../dist/process/process-case.model.js');
 const {ProcessCustomerModel}=await import('../dist/models/process-customer.model.js');
 const {ImportJobModel}=await import('../dist/models/import-job.model.js');
+const {CustomerModel}=await import('../dist/models/customer.model.js');
 await connectDatabase();
 let server;
 try{
  await Promise.all([ProcessUserModel.createIndexes(),ProcessCaseModel.createIndexes(),ProcessCustomerModel.createIndexes()]);
  await ProcessUserModel.create({name:'Test MD',email:'md@example.test',passwordHash:await bcrypt.hash('password-test-123',4),role:'MD'});
+ await ProcessUserModel.create({name:'Test BH',email:'bh@example.test',passwordHash:await bcrypt.hash('password-test-123',4),role:'BH'});
+ await ProcessUserModel.create({name:'Test AH',email:'ah@example.test',passwordHash:await bcrypt.hash('password-test-123',4),role:'AH'});
  await ProcessUserModel.create({name:'Test BE',email:'be@example.test',passwordHash:await bcrypt.hash('password-test-123',4),role:'BE'});
  const ae1=await ProcessUserModel.create({name:'AE One',email:'ae1@example.test',passwordHash:await bcrypt.hash('password-test-123',4),role:'AE'});
  const ae2=await ProcessUserModel.create({name:'AE Two',email:'ae2@example.test',passwordHash:await bcrypt.hash('password-test-123',4),role:'AE'});
@@ -37,7 +40,7 @@ try{
  const base=`http://127.0.0.1:${server.address().port}`;
  async function req(path,method='GET',body,token,headers={}){const r=await fetch(base+path,{method,headers:{...(token?{Authorization:`Bearer ${token}`} : {}),...headers},...(body?{body}: {})});const result=r.status===204?null:await r.json();return {status:r.status,result}}
  async function login(email){const r=await req('/api/auth/login','POST',JSON.stringify({email,password:'password-test-123'}),null,{'Content-Type':'application/json'});assert.equal(r.status,200);return r.result.token}
- const md=await login('md@example.test'),be=await login('be@example.test');
+ const md=await login('md@example.test'),be=await login('be@example.test'),ah=await login('ah@example.test'),bh=await login('bh@example.test'),aeOne=await login('ae1@example.test'),aeTwo=await login('ae2@example.test');
  const template=await fetch(`${base}/api/imports/customers/template`,{headers:{Authorization:`Bearer ${md}`}});assert.equal(template.status,200);assert.ok((await template.arrayBuffer()).byteLength>0);
  const wb=new ExcelJS.Workbook(),sheet=wb.addWorksheet('Customers');sheet.addRow(['Customer Name','Customer Mobile No.','Capacity','AADHAR CARD FRONT']);sheet.addRow(['Test User','9999999999','2 kW','https://drive.google.com/open?id=original']);
  const bytes=Buffer.from(await wb.xlsx.writeBuffer()),ct={'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'};
@@ -62,11 +65,38 @@ try{
  const report=await fetch(`${base}/api/imports/customers/jobs/${retry.result.jobId}/errors.csv`,{headers:{Authorization:`Bearer ${md}`}});assert.equal(report.status,200);assert.match(await report.text(),/DUPLICATE/);
  const listing=await req('/api/cases/page','GET',null,md);assert.equal(listing.result.items[0].customer.customerName,'Test User');assert.equal(listing.result.items[0].documents,undefined);
  const caseId=listing.result.items[0]._id;
+ const importedSearch=await req('/api/customers?q=Test%20User','GET',null,md);assert.equal(importedSearch.status,200);const processMatch=importedSearch.result.find(item=>item.customerName==='Test User');assert.equal(processMatch.customerSource,'PROCESS');assert.equal(processMatch.caseId,caseId);
+ const byMobile=await req('/api/customers?q=9999999999','GET',null,md);assert.ok(byMobile.result.some(item=>item.caseId===caseId));
+ const literalSearch=await req('/api/customers?q=Test.','GET',null,md);assert.equal(literalSearch.result.some(item=>item.customerName==='Test User'),false);
+ assert.equal((await req('/api/customers?q=Test','GET',null,be)).status,403);
+ const management=await CustomerModel.collection.insertOne({customerName:'Synthetic Management Customer',customerCode:'MGT-TEST',mobileNumber:'9876500000'});
+ const managementSearch=await req('/api/customers?q=MGT-TEST','GET',null,md);assert.equal(managementSearch.result[0].customerSource,'MANAGEMENT');assert.equal(managementSearch.result[0].caseId,null);
+ const createdCase=await req('/api/cases','POST',JSON.stringify({customerId:management.insertedId.toString()}),md,{'Content-Type':'application/json'});assert.equal(createdCase.status,201);
+ const linkedSearch=await req('/api/customers?q=MGT-TEST','GET',null,md);assert.equal(linkedSearch.result[0].caseId,createdCase.result._id);
+
  const json={'Content-Type':'application/json'};
- assert.equal((await req(`/api/cases/${caseId}/review`,'POST',JSON.stringify({customerVerified:true}),md,json)).status,200);
- assert.equal((await req(`/api/cases/${caseId}/assign`,'POST',JSON.stringify({role:'AE',userId:ae1.id}),md,json)).status,200);
- assert.equal((await req(`/api/cases/${caseId}/assign`,'POST',JSON.stringify({role:'AE',userId:ae2.id}),md,json)).status,400);
- assert.equal((await req(`/api/cases/${caseId}/assign`,'POST',JSON.stringify({role:'AE',userId:ae2.id,reason:'Workload reassignment'}),md,json)).status,200);
+ assert.equal((await req(`/api/cases/${caseId}`,'GET',null,aeOne)).status,404);
+ assert.equal((await req(`/api/cases/${caseId}/assign`,'POST',JSON.stringify({role:'AE',userId:ae1.id}),ah,json)).status,400);
+ assert.equal((await req(`/api/cases/${caseId}/review`,'POST',JSON.stringify({customerVerified:true}),ah,json)).status,200);
+ assert.equal((await req(`/api/cases/${caseId}/assign`,'POST',JSON.stringify({role:'AE',userId:ae1.id}),ah,json)).status,200);
+ for(const principal of [ah,md,aeOne]){const page=await req('/api/cases/page','GET',null,principal);const found=page.result.items.find(item=>item._id===caseId);assert.equal(found.assignedAE.name,'AE One');assert.equal(found.status,'ADMIN_REVIEW');assert.equal(found.assignedAE.email,undefined);const detail=await req(`/api/cases/${caseId}`,'GET',null,principal);assert.equal(detail.status,200);assert.equal(detail.result.assignedAE.name,'AE One');assert.equal(detail.result.status,'ADMIN_REVIEW');}
+ assert.equal((await req(`/api/cases/${caseId}`,'GET',null,aeTwo)).status,404);
+ assert.equal((await req(`/api/cases/${caseId}/assign`,'POST',JSON.stringify({role:'AE',userId:ae2.id}),ah,json)).status,400);
+ assert.equal((await req(`/api/cases/${caseId}/assign`,'POST',JSON.stringify({role:'AE',userId:ae2.id,reason:'Workload reassignment'}),ah,json)).status,200);
+ assert.equal((await req(`/api/cases/${caseId}`,'GET',null,aeOne)).status,404);
+ assert.equal((await req(`/api/cases/${caseId}`,'GET',null,aeTwo)).result.assignedAE.name,'AE Two');
+ assert.equal((await req('/api/cases/page','GET',null,aeOne)).result.items.some(item=>item._id===caseId),false);
+ assert.equal((await req('/api/cases/page','GET',null,aeTwo)).result.items.find(item=>item._id===caseId).status,'ADMIN_REVIEW');
+ const reassignedDetail=await req(`/api/cases/${caseId}`,'GET',null,md);const assignments=reassignedDetail.result.history.filter(entry=>entry.kind==='ASSIGNMENT');assert.equal(assignments[0].before.userName,'Unassigned');assert.equal(assignments[0].after.userName,'AE One');assert.equal(assignments[1].before.userName,'AE One');assert.equal(assignments[1].after.userName,'AE Two');assert.equal(assignments[1].actorName,'Test AH');assert.equal(assignments[1].actorRole,'AH');
+ const missingId=new (await import('mongoose')).Types.ObjectId();await ProcessCaseModel.updateOne({_id:caseId},{$push:{history:{kind:'ASSIGNMENT',actor:ae1._id,before:{role:'AE',userId:ae1.id},after:{role:'AE',userId:missingId.toString()},at:new Date()}}});
+ const legacyDetail=await req(`/api/cases/${caseId}`,'GET',null,md);const legacy=legacyDetail.result.history.find(entry=>entry.kind==='ASSIGNMENT'&&entry.after?.userId===missingId.toString());assert.equal(legacy.before.userName,'AE One');assert.equal(legacy.after.userName,'Unknown user');assert.equal(legacy.before.userId,ae1.id);
+ const timeline=await req(`/api/cases/${caseId}/timeline`,'GET',null,md);const timelineEntry=timeline.result.items.find(entry=>entry.kind==='ASSIGNMENT'&&entry.after?.userId===missingId.toString());assert.equal(timelineEntry.before.userName,'AE One');assert.equal(timelineEntry.after.userName,'Unknown user');assert.equal((await req(`/api/cases/${caseId}/timeline`,'GET',null,aeOne)).status,404);
+
+ const bankCase=await ProcessCaseModel.create({customer:new (await import('mongoose')).Types.ObjectId(),customerSource:'PROCESS',status:'BANK_LOAN',assignedAE:ae2._id});
+ const bankList=await req('/api/cases/page','GET',null,bh);assert.equal(bankList.result.items.find(item=>item._id===bankCase.id).assignedAE.name,'AE Two');
+ const bankDetail=await req(`/api/cases/${bankCase.id}`,'GET',null,bh);assert.equal(bankDetail.status,200);assert.equal(bankDetail.result.assignedAE.name,'AE Two');
+ assert.equal((await req(`/api/cases/${caseId}`,'GET',null,bh)).status,404);
+
  const deniedDoc=await req(`/api/cases/${caseId}/documents`,'GET',null,be);assert.equal(deniedDoc.status,403);
  const docs=await req(`/api/cases/${caseId}/documents`,'GET',null,md);assert.equal(docs.result.length,1);
  const review=await req(`/api/cases/${caseId}/review`,'POST',JSON.stringify({documentId:docs.result[0]._id,decision:'VERIFIED'}),md,{'Content-Type':'application/json'});assert.equal(review.status,200);

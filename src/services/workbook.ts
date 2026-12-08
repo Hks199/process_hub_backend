@@ -12,7 +12,7 @@ export const DOCUMENT_COLUMNS: Record<string, string> = {
   'ADHAR CARD BACK (CO-APPLICANT)': 'CO_AADHAAR_BACK', 'PHOTO (CO-APPLICANT)': 'CO_PHOTO',
   'CUSTOMER SIGN PHOTO': 'CUSTOMER_SIGNATURE'
 };
-export const DOCUMENT_TYPES = [...Object.values(DOCUMENT_COLUMNS), 'SUBSIDY_ACKNOWLEDGEMENT', 'SUBSIDY_PROOF'];
+export const DOCUMENT_TYPES = [...Object.values(DOCUMENT_COLUMNS), 'SUBSIDY_ACKNOWLEDGEMENT', 'SUBSIDY_PROOF', 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION'];
 
 export function googleDriveLink(input: unknown): string {
   if (typeof input !== 'string' || input.length > 2048) throw new Error('A valid Google Drive document link is required');

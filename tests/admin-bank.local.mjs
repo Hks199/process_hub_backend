@@ -18,7 +18,7 @@ try {
   const users = {};
   for (const role of ['MD', 'AE', 'BE', 'BH', 'OH', 'DISCOM']) users[role] = await ProcessUserModel.create({ name: role, email: `${role.toLowerCase()}@example.test`, role, passwordHash });
   const other = await ProcessUserModel.create({ name: 'Other BE', email: 'other@example.test', role: 'BE', passwordHash });
-  const item = await ProcessCaseModel.create({ customer: new Types.ObjectId(), status: 'BANK_LOAN', assignedAE: users.AE._id, assignedBE: users.BE._id });
+  const item = await ProcessCaseModel.create({ customer: new Types.ObjectId(), status: 'DOCUMENT_SUBMITTED_TO_BANK', assignedAE: users.AE._id, assignedBE: users.BE._id });
   const nameChange = await ProcessCaseModel.create({ customer: new Types.ObjectId(), status: 'NAME_CHANGE', assignedAE: users.AE._id });
   server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
   const base = `http://127.0.0.1:${server.address().port}`;

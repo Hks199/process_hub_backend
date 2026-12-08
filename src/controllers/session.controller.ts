@@ -12,11 +12,12 @@ import { actor,bucket,fail,id,s3,text } from './api.shared.js';
 
 export const getApiMe: RequestHandler = (req, res) => { const { id, name, role } = actor(req); res.json({ id, name, role }); };
 
-export const postApiLogout: RequestHandler = async (req, res) => { await ProcessSessionModel.updateOne({ _id: actor(req).sessionId, user: actor(req).id, revokedAt: null }, { $set: { revokedAt: new Date() } }); res.status(204).end(); };
+export const postApiLogout: RequestHandler = async (req, res) => { await ProcessSessionModel.updateOne({ _id: actor(req).sessionId, user: actor(req).id, revokedAt: null }, { $set: { revokedAt: new Date() } }); res.clearCookie('process_hub_session', { path: '/api' }); res.status(204).end(); };
 
 export const postApiLogoutAll: RequestHandler = async (req, res) => {
   await ProcessUserModel.updateOne({ _id: actor(req).id }, { $inc: { tokenVersion: 1 } });
   await ProcessSessionModel.updateMany({ user: actor(req).id, revokedAt: null }, { $set: { revokedAt: new Date() } });
+  res.clearCookie('process_hub_session', { path: '/api' });
   res.status(204).end();
 };
 
@@ -41,6 +42,7 @@ export const postApiAuthChangePassword: RequestHandler = async (req, res) => {
   const changed = await ProcessUserModel.updateOne({ _id: user._id, passwordHash: user.passwordHash, tokenVersion: user.tokenVersion, isActive: true }, { $set: { passwordHash }, $inc: { tokenVersion: 1 } });
   if (changed.modifiedCount !== 1) fail(409, 'Account changed; sign in again');
   await ProcessSessionModel.updateMany({ user: user._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
+  res.clearCookie('process_hub_session', { path: '/api' });
   res.status(204).end();
 };
 

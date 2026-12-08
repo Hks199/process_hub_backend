@@ -12,7 +12,7 @@ export const postApiCasesByidNotes: RequestHandler = async (req, res) => {
 export const postApiCasesByidFollowUps: RequestHandler = async (req, res) => {
   const user = actor(req), item = await getCase(req), kind: unknown = req.body?.kind;
   requireFollowUpAccess(user, kind);
-  if (kind === 'BANK' && !['BANK_LOAN', 'DISBURSEMENT_SUBMITTED', 'DISBURSEMENT_REJECTED', 'DISBURSEMENT_DONE', 'SUBSIDY_DONE'].includes(item.status)) fail(400, 'Bank follow-up is unavailable at this stage');
+  if (kind === 'BANK' && !['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'DISBURSEMENT_SUBMITTED', 'DISBURSEMENT_REJECTED', 'DISBURSEMENT_DONE', 'SUBSIDY_DONE'].includes(item.status)) fail(400, 'Bank follow-up is unavailable at this stage');
   const note = text(req.body?.note, 1000), dueAt = dateOnly(req.body?.dueDate);
   if (!note) fail(400, 'A follow-up note is required');
   if (item.followUps.length >= 500) fail(400, 'Follow-up limit reached for this case');

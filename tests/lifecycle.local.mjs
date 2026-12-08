@@ -50,7 +50,10 @@ try {
   for (const document of documents) await ok(`${root}/review`, tokens.AH, { documentId: document._id, decision: 'VERIFIED' });
   await ok(`${root}/assign`, tokens.AH, { role: 'AE', userId: users.AE.id });
   await transition('AE','LOGIN_DONE'); await transition('AE','NAME_CHANGE'); await transition('DISCOM','NAME_MODIFICATION_DONE'); await transition('AE','BANK_LOAN');
+  await ok(`${root}/documents/DIGITAL_APPROVAL_LETTER_AND_QUOTATION/content`, tokens.AE, Buffer.from('%PDF-lifecycle'), 'PUT', 'application/pdf');
+  await transition('AE','BANK_LOAN_DONE',{vendorId:users.VDR.id});
   await ok(`${root}/assign`, tokens.BH, { role: 'BE', userId: users.BE.id });
+  await transition('BE','DOCUMENT_SUBMITTED_TO_BANK');
   await transition('BE','DISBURSEMENT_SUBMITTED',{ utr:'LIFE-FIRST',loanAmount:100,disbursementAmount:40 });
   const partial = await transition('BH','DISBURSEMENT_DONE'); assert.equal(partial.financialSummary.remainingPaise,6000);
   await ok(`${root}/assign`, tokens.OH, { role: 'VDR', userId: users.VDR.id });

@@ -41,7 +41,8 @@ test('loan summary distinguishes pending and verified disbursements', () => {
 });
 
 test('current departments reflect stage and outstanding loan', () => {
-  assert.deepEqual(currentDepartments('BANK_LOAN', true), ['BANK']);
+  assert.deepEqual(currentDepartments('BANK_LOAN', true), ['ADMIN', 'BANK']);
+  assert.deepEqual(currentDepartments('BANK_LOAN_DONE', true), ['BANK']);
   assert.deepEqual(currentResponsibleRoles('SUBSIDY_DONE', true), ['BH', 'BE']);
   assert.deepEqual(currentDepartments('SUBSIDY_DONE', false), []);
 });
@@ -124,7 +125,10 @@ test('DISCOM completes name modification before admin sends the case to bank', (
 });
 
 test('bank submission requires a UTR and valid amounts; BH verifies', () => {
-  const submission = { from: 'BANK_LOAN', to: 'DISBURSEMENT_SUBMITTED', role: 'BE', assigned: true };
+  const submission = { from: 'DOCUMENT_SUBMITTED_TO_BANK', to: 'DISBURSEMENT_SUBMITTED', role: 'BE', assigned: true };
+  assert.throws(() => validateTransition({ ...submission, from: 'BANK_LOAN_DONE', utr: 'UTR-1', loanAmount: 100, disbursementAmount: 50 }));
+  assert.throws(() => validateTransition({ from: 'BANK_LOAN_DONE', to: 'DOCUMENT_SUBMITTED_TO_BANK', role: 'BE', assigned: false }));
+  assert.doesNotThrow(() => validateTransition({ from: 'BANK_LOAN_DONE', to: 'DOCUMENT_SUBMITTED_TO_BANK', role: 'BE', assigned: true }));
   assert.throws(() => validateTransition(submission));
   assert.throws(() => validateTransition({ ...submission, utr: 'UTR-1', loanAmount: 100, disbursementAmount: 101 }));
   assert.doesNotThrow(() => validateTransition({ ...submission, utr: 'UTR-1', loanAmount: 100, disbursementAmount: 50 }));
@@ -168,6 +172,9 @@ test('bank rejection requires a reason and returns the payment for resubmission'
 
 test('post-subsidy bank submission requires an outstanding loan', () => {
   const submission = { from: 'SUBSIDY_DONE', to: 'DISBURSEMENT_SUBMITTED', role: 'BE', assigned: true, utr: 'UTR-2', loanAmount: 100, disbursementAmount: 50 };
+  assert.throws(() => validateTransition({ ...submission, from: 'BANK_LOAN_DONE', utr: 'UTR-1', loanAmount: 100, disbursementAmount: 50 }));
+  assert.throws(() => validateTransition({ from: 'BANK_LOAN_DONE', to: 'DOCUMENT_SUBMITTED_TO_BANK', role: 'BE', assigned: false }));
+  assert.doesNotThrow(() => validateTransition({ from: 'BANK_LOAN_DONE', to: 'DOCUMENT_SUBMITTED_TO_BANK', role: 'BE', assigned: true }));
   assert.throws(() => validateTransition(submission));
   assert.doesNotThrow(() => validateTransition({ ...submission, hasOutstandingLoan: true }));
 });

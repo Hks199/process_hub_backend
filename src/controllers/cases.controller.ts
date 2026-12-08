@@ -10,11 +10,11 @@ import { ProcessCaseModel } from '../process/process-case.model.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
 import { type ProcessRole } from '../process/roles.js';
 import { availableTransitions,type ProcessStatus } from '../process/workflow.js';
-import { actor,caseResponse,dateOnly,documentReadiness,fail,getCase,id,notifyCase,populateCustomers,requireRole,text } from './api.shared.js';
+import { actor,caseResponse,dateOnly,documentReadiness,fail,getCase,id,notifyCase,populateCustomers,requireRole,resolveActivityNames,text } from './api.shared.js';
 
 export const getApiCases: RequestHandler = async (req, res) => {
-  const rows = await ProcessCaseModel.find(caseVisibility(actor(req).role, actor(req).id)).select('customer customerSource status subsidy.status updatedAt').sort({ updatedAt: -1 }).limit(200).lean();
-  await populateCustomers(rows); res.json(rows);
+  const rows = await ProcessCaseModel.find(caseVisibility(actor(req).role, actor(req).id)).select('customer customerSource status subsidy.status updatedAt assignedAE').sort({ updatedAt: -1 }).limit(200).lean();
+  await Promise.all([populateCustomers(rows), ProcessCaseModel.populate(rows, { path: 'assignedAE', select: 'name' })]); res.json(rows);
 };
 
 export const getApiCasesPage: RequestHandler = async (req, res) => {
@@ -30,10 +30,10 @@ export const getApiCasesPage: RequestHandler = async (req, res) => {
   if (from && to && from > to) fail(400, 'From date must not be after to date');
   if (from || to) filter.createdAt = { ...(from ? { $gte: from } : {}), ...(to ? { $lt: new Date(to.getTime() + 86400000) } : {}) };
   if (cursor) filter.$or = [{ updatedAt: { $lt: cursor.updatedAt } }, { updatedAt: cursor.updatedAt, _id: { $lt: cursor.id } }];
-  const rows = await ProcessCaseModel.find(filter).select('customer customerSource status subsidy.status updatedAt').sort({ updatedAt: -1, _id: -1 }).limit(limit + 1).lean();
+  const rows = await ProcessCaseModel.find(filter).select('customer customerSource status subsidy.status updatedAt assignedAE').sort({ updatedAt: -1, _id: -1 }).limit(limit + 1).lean();
   const hasMore = rows.length > limit;
   const items = rows.slice(0, limit);
-  await populateCustomers(items);
+  await Promise.all([populateCustomers(items), ProcessCaseModel.populate(items, { path: 'assignedAE', select: 'name' })]);
   const last = items[items.length - 1];
   const nextCursor = hasMore && last?.updatedAt ? encodeCaseCursor(last.updatedAt, last._id) : null;
   res.json({ items, nextCursor });
@@ -57,9 +57,9 @@ export const getApiCasesByid: RequestHandler = async (req, res) => {
     ? 'customerName customerCode mobileNumber alternateNumber siteAddress requiredCapacityKW panelBrand panelTechnology systemType phase category paymentMode district state email remark coApplicantName coApplicantRelation editHistory __v'
     : 'customerName customerCode mobileNumber siteAddress requiredCapacityKW panelBrand panelTechnology systemType phase district state';
   await item.populate({ path: 'customer', model: item.customerSource === 'PROCESS' ? ProcessCustomerModel : CustomerModel, select: customerFields });
-  await item.populate(['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor'].map(path => ({ path, select: 'name role' })));
+  await item.populate(['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor', 'selectedVendor'].map(path => ({ path, select: 'name role' })));
   await item.populate('history.actor', 'name role');
-  const result = caseResponse(item, user);
+  const result = await resolveActivityNames(caseResponse(item, user));
   res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: availableTransitions(item.status as ProcessStatus, user.role, assigned, outstanding).filter(status => status !== 'BANK_LOAN' || readiness?.ready) });
 };
 
@@ -90,16 +90,25 @@ export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
   const rule = targetRoles[target]; if (!rule) return fail(400, 'Invalid assignment role');
   requireRole(user, 'MD', 'PC', ...rule.roles);
   if (target === 'AE' && !item.adminReview?.customerVerified) fail(400, 'Verify the customer details before assigning an admin executive');
-  if (target === 'BE' && !['BANK_LOAN', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status)) fail(400, 'Bank assignment is not available at this stage');
+  if (target === 'BE' && !['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status)) fail(400, 'Bank assignment is not available at this stage');
   if (target === 'OE' && item.status !== 'MATERIAL_DISPATCHED') fail(400, 'Assign an operation executive after material dispatch');
   if (target === 'VDR' && (!['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(item.status) || verifiedPaise(item.disbursements) <= 0)) fail(400, 'Vendor assignment requires a verified disbursement');
-  if (!await ProcessUserModel.exists({ _id: userId, role: target, isActive: true })) fail(400, 'An active user with the selected role is required');
+  const assignee = await ProcessUserModel.findOne({ _id: userId, role: target, isActive: true }).select('name').lean();
+  if (!assignee) fail(400, 'An active user with the selected role is required');
   const before = item[rule.field]?.toString();
   const reason = text(req.body?.reason, 1000);
   if (before && before !== userId && !reason) fail(400, 'A reason is required when reassigning');
   if (before === userId) return res.json(caseResponse(item, user));
+  const previousUser = before ? await ProcessUserModel.findById(before).select('name').lean() : null;
   item.set(rule.field, new Types.ObjectId(userId));
-  item.history.push({ kind: 'ASSIGNMENT', actor: new Types.ObjectId(user.id), at: new Date(), remark: reason, before: { role: target, userId: before }, after: { role: target, userId } });
+  item.history.push({ kind: 'ASSIGNMENT', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, at: new Date(), remark: reason, before: { role: target, userId: before, userName: before ? previousUser?.name || 'Unknown user' : 'Unassigned' }, after: { role: target, userId, userName: assignee.name } });
   notifyCase(item, `Case assigned to ${target}`, undefined, new Types.ObjectId(userId));
   await item.save(); res.json(caseResponse(item, actor(req)));
+};
+
+export const getBankLoanVendors: RequestHandler = async (req, res) => {
+  requireRole(actor(req), 'MD', 'PC', 'AH', 'AE');
+  const item = await getCase(req);
+  if (item.status !== 'BANK_LOAN') fail(400, 'Vendor selection is unavailable at this stage');
+  res.json(await ProcessUserModel.find({ role: 'VDR', isActive: true }).select('name').sort({ name: 1 }).lean());
 };
