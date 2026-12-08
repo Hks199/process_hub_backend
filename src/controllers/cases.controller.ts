@@ -10,7 +10,7 @@ import { ProcessCaseModel } from '../process/process-case.model.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
 import { type ProcessRole } from '../process/roles.js';
 import { availableTransitions,type ProcessStatus } from '../process/workflow.js';
-import { actor,caseResponse,documentReadiness,fail,getCase,id,notifyCase,populateCustomers,requireRole,text } from './api.shared.js';
+import { actor,caseResponse,dateOnly,documentReadiness,fail,getCase,id,notifyCase,populateCustomers,requireRole,text } from './api.shared.js';
 
 export const getApiCases: RequestHandler = async (req, res) => {
   const rows = await ProcessCaseModel.find(caseVisibility(actor(req).role, actor(req).id)).select('customer customerSource status subsidy.status updatedAt').sort({ updatedAt: -1 }).limit(200).lean();
@@ -25,6 +25,10 @@ export const getApiCasesPage: RequestHandler = async (req, res) => {
   let cursor: ReturnType<typeof decodeCaseCursor>;
   try { cursor = decodeCaseCursor(req.query.cursor); } catch { return fail(400, 'Invalid cursor'); }
   const filter = caseVisibility(actor(req).role, actor(req).id);
+  const from = req.query.from === undefined ? undefined : dateOnly(req.query.from);
+  const to = req.query.to === undefined ? undefined : dateOnly(req.query.to);
+  if (from && to && from > to) fail(400, 'From date must not be after to date');
+  if (from || to) filter.createdAt = { ...(from ? { $gte: from } : {}), ...(to ? { $lt: new Date(to.getTime() + 86400000) } : {}) };
   if (cursor) filter.$or = [{ updatedAt: { $lt: cursor.updatedAt } }, { updatedAt: cursor.updatedAt, _id: { $lt: cursor.id } }];
   const rows = await ProcessCaseModel.find(filter).select('customer customerSource status subsidy.status updatedAt').sort({ updatedAt: -1, _id: -1 }).limit(limit + 1).lean();
   const hasMore = rows.length > limit;
@@ -50,7 +54,7 @@ export const getApiCasesByid: RequestHandler = async (req, res) => {
   const adminView = ['MD', 'PC', 'AH', 'AE'].includes(user.role);
   const readiness = adminView ? await documentReadiness(item) : undefined;
   const customerFields = adminView
-    ? 'customerName customerCode mobileNumber alternateNumber siteAddress requiredCapacityKW panelBrand panelTechnology systemType phase category paymentMode district state email coApplicantName coApplicantRelation'
+    ? 'customerName customerCode mobileNumber alternateNumber siteAddress requiredCapacityKW panelBrand panelTechnology systemType phase category paymentMode district state email remark coApplicantName coApplicantRelation editHistory __v'
     : 'customerName customerCode mobileNumber siteAddress requiredCapacityKW panelBrand panelTechnology systemType phase district state';
   await item.populate({ path: 'customer', model: item.customerSource === 'PROCESS' ? ProcessCustomerModel : CustomerModel, select: customerFields });
   await item.populate(['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor'].map(path => ({ path, select: 'name role' })));

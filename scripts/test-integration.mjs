@@ -9,7 +9,7 @@ const dir = await mkdtemp(path.join(workspace, '.phase14-mongo-'));
 const children = [];
 const binary = process.env.PROCESS_HUB_TEST_MONGOD || 'mongod';
 const env = { ...process.env, PROCESS_HUB_ALLOW_LOCAL_TEST: '1', LOG_LEVEL: 'silent' };
-const tests = ['root','identity','workflow-api','admin-bank','financial','materials','installation','subsidy','phase11','performance','lifecycle','import'];
+const tests = ['root','identity','workflow-api','admin-bank','financial','materials','installation','subsidy','phase11','performance','lifecycle','import','profile'];
 
 async function checkFree(port) {
   await new Promise((resolve, reject) => {
@@ -61,3 +61,4 @@ try {
   if (path.dirname(resolved) !== workspace || !path.basename(resolved).startsWith('.phase14-mongo-')) throw new Error('Refusing to remove unexpected test directory');
   await rm(resolved, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
+

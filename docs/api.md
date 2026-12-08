@@ -36,3 +36,9 @@ The actual allowed transitions are defined in `src/process/workflow.ts`. The usu
 
 This inventory covers current route groups and important authorization rules. `openapi.json` contains a partial machine-readable contract for core operations; it does not enumerate every endpoint or request/response schema. Consult `src/routes/`, `src/controllers/` and the integration tests for exact validation and the current contract. Custom roles, a refresh-token endpoint and push delivery are not implemented.
 
+
+
+Import history pagination: `GET /imports/customers/jobs/page?limit=25&from=YYYY-MM-DD&to=YYYY-MM-DD&cursor=...` returns `{items, nextCursor}`. Dates are inclusive UTC calendar dates. Omit the cursor for the first page; request subsequent pages with the returned cursor and the same filters. The page size is 1?100 and there is no total history cap. MD sees all jobs; PC and AH see only their own. The legacy `/imports/customers/jobs` endpoint remains limited to 50 for compatibility.
+
+
+Case pagination supports optional `from` and `to` (`YYYY-MM-DD`) on `GET /cases/page`. These filter case creation dates as inclusive UTC calendar dates before pagination and role scoping. Preserve both filters when requesting the next cursor.
