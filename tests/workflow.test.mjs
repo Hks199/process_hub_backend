@@ -121,7 +121,7 @@ test('executive must be assigned and cannot skip a stage', () => {
 
 test('DISCOM completes name modification before admin sends the case to bank', () => {
   assert.doesNotThrow(() => validateTransition({ from: 'NAME_CHANGE', to: 'NAME_MODIFICATION_DONE', role: 'DISCOM', assigned: false }));
-  assert.doesNotThrow(() => validateTransition({ from: 'NAME_MODIFICATION_DONE', to: 'BANK_LOAN', role: 'AH', assigned: false }));
+  assert.doesNotThrow(() => validateTransition({ from: 'NAME_MODIFICATION_DONE', to: 'BANK_LOAN_DONE', role: 'AH', assigned: false }));
 });
 
 test('bank submission requires a UTR and valid amounts; BH verifies', () => {

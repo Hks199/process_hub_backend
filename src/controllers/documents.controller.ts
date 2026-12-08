@@ -15,7 +15,7 @@ export const getApiCasesByidDocuments: RequestHandler = async (req, res) => {
   const item = await getCase(req);
   const management = item.customerSource === 'MANAGEMENT' ? await CustomerDocumentModel.find({ customer: item.customer }).select('documentType fileName mimeType verificationStatus uploadedAt').lean() : [];
   const decisions = new Map((item.adminReview?.documentReviews ?? []).map(review => [review.document.toString(), review.decision]));
-  res.json([...management.map(d => ({ ...d, verificationStatus: decisions.get(d._id.toString()) ?? 'PENDING' })), ...item.documents.map(d => ({ _id: d._id, documentType: d.documentType, fileName: d.fileName, mimeType: d.mimeType, verificationStatus: decisions.get(d._id.toString()) ?? 'PENDING', uploadedAt: d.updatedAt, source: d.source }))]);
+  res.json([...management.map(d => ({ ...d, verificationStatus: decisions.get(d._id.toString()) ?? 'PENDING' })), ...item.documents.map(d => ({ _id: d._id, documentType: d.documentType, fileName: d.fileName, mimeType: d.mimeType, verificationStatus: d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' ? (item.bankApprovalReview?.document?.toString() === d._id.toString() ? item.bankApprovalReview?.decision ?? 'PENDING' : 'PENDING') : decisions.get(d._id.toString()) ?? 'PENDING', uploadedAt: d.updatedAt, source: d.source }))]);
 };
 
 export const getApiCasesByidDocumentsBydocumentId: RequestHandler = async (req, res) => {
@@ -46,7 +46,7 @@ export const putApiCasesByidDocumentsBytypeLink: RequestHandler = async (req, re
 export const putApiCasesByidDocumentsBytypeContent: RequestHandler = async (req, res) => {
   const user = actor(req); requireRole(user, 'MD', 'PC', 'AH', 'AE');
   const item = await getCase(req), type = documentType(req.params.type), mimeType = req.get('content-type') ?? '', data = req.body;
-  if (type === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && (item.status !== 'BANK_LOAN' || mimeType !== 'application/pdf')) fail(400, 'Upload a PDF while the case is at Bank Loan');
+  if (type === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && (!['LOGIN_DONE', 'NAME_MODIFICATION_DONE', 'BANK_LOAN', 'BANK_LOAN_DONE'].includes(item.status) || mimeType !== 'application/pdf')) fail(400, 'Upload a PDF before or at Online Bank Loan Form Filled');
   if (!bucket || !process.env.AWS_REGION) fail(503, 'File storage is not configured');
   if (!Buffer.isBuffer(data) || !data.length) fail(400, 'A file is required');
   if (!matchesFileSignature(data, mimeType)) fail(400, 'File content does not match its declared type');

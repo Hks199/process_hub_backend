@@ -126,7 +126,7 @@ export function notifyTransition(item: Awaited<ReturnType<typeof getCase>>, stat
     status === 'SEND_TO_VENDOR' || status === 'INSTALLATION_DONE' ? item.assignedVendor : undefined;
   if (status === 'SUBSIDY_DONE' && (item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0)) <= verifiedPaise(item.disbursements)) delete roleTargets.SUBSIDY_DONE;
   if (status === 'DISBURSEMENT_DONE' && item.status === 'SUBSIDY_DONE') delete roleTargets.DISBURSEMENT_DONE;
-  notifyCase(item, `Case status: ${status.replaceAll('_', ' ').toLowerCase()}`, roleTargets[status], targetUser ?? undefined);
+  notifyCase(item, `Case status: ${status === 'BANK_LOAN_DONE' ? 'online bank loan form filled' : status.replaceAll('_', ' ').toLowerCase()}`, roleTargets[status], targetUser ?? undefined);
 }
 
 
@@ -157,7 +157,7 @@ export async function availableCaseActions(item: Awaited<ReturnType<typeof getCa
   const outstanding = (item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0)) > verifiedPaise(item.disbursements);
   const readiness = ['MD', 'PC', 'AH', 'AE'].includes(user.role) ? await documentReadiness(item) : undefined;
   const actions = availableTransitions(item.status as ProcessStatus, user.role, isAssigned(user.role, user.id, item), outstanding)
-    .filter(status => status !== 'BANK_LOAN' || readiness?.ready);
+    .filter(status => status !== 'BANK_LOAN_DONE' || item.status === 'BANK_LOAN' || readiness?.ready);
   return { caseId: item.id, status: item.status, version: item.__v ?? 0, availableTransitions: actions, currentDepartments: currentDepartments(item.status as ProcessStatus, outstanding), responsibleRoles: currentResponsibleRoles(item.status as ProcessStatus, outstanding) };
 }
 
@@ -189,3 +189,9 @@ export const s3 = new S3Client(process.env.AWS_REGION ? { region: process.env.AW
 
 
 
+
+/** The review is valid only for the current uploaded approval PDF. */
+export function bankApprovalVerified(item: Awaited<ReturnType<typeof getCase>>): boolean {
+  const doc = item.documents.find(d => d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && d.scanStatus === 'CLEAN' && d.key);
+  return !!doc && item.bankApprovalReview?.decision === 'VERIFIED' && item.bankApprovalReview.document?.toString() === doc._id.toString() && !!item.bankApprovalReview.reviewedBy;
+}

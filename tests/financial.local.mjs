@@ -41,6 +41,12 @@ try {
   assert.equal(submitted.status, 200);
   assert.equal(submitted.data.financialSummary.pendingPaise, 10);
   assert.equal(submitted.data.financialSummary.disbursementStatus, 'NOT_DISBURSED');
+  const pendingDetail = await request(`/api/cases/${a.id}`, bh);
+  assert.equal(pendingDetail.data.pendingDisbursement.utr, 'UTR-1');
+  assert.equal(pendingDetail.data.pendingDisbursement.submittedBy.name, 'MD');
+  assert.equal(pendingDetail.data.financialSummary.pendingPaise, 10);
+  assert.equal(pendingDetail.data.financialSummary.availablePaise, 20);
+
   const alerts = await request('/api/v1/notifications', bh);
   const bankAlert = alerts.data.items.find(item => item.caseId === a.id && item.message.includes('submitted'));
   assert.ok(bankAlert);
@@ -69,6 +75,12 @@ try {
   assert.equal(firstVerified.data.financialSummary.remainingPaise, 20);
   assert.equal(firstVerified.data.disbursements.length, 1);
   assert.equal(firstVerified.data.disbursements[0].disbursementDate.slice(0, 10), '2026-12-01');
+  const paymentDetail = await request(`/api/cases/${a.id}`, bh);
+  assert.equal(paymentDetail.data.disbursements[0].utr, 'UTR-1');
+  assert.equal(paymentDetail.data.disbursements[0].submittedBy.name, 'BE');
+  assert.equal(paymentDetail.data.disbursements[0].verifiedBy.name, 'BH');
+  assert.equal(paymentDetail.data.rejectedDisbursements[0].rejectedBy.name, 'BH');
+
   const visible = await request(`/api/cases/${a.id}`, oh);
   assert.equal(visible.status, 200);
   for (const key of ['loanAmount', 'loanAmountPaise', 'utrKeys', 'pendingDisbursement', 'disbursements', 'rejectedDisbursements', 'financialSummary', 'adminReview']) assert.equal(visible.data[key], undefined);
@@ -90,16 +102,17 @@ try {
   assert.equal((await request(`${adminPath}/review`, ah, { customerVerified: true })).status, 200);
   assert.equal((await request(`${adminPath}/assign`, ah, { role: 'AE', userId: users.AE.id })).status, 200);
   assert.equal((await transition(adminCase.id, ae, { status: 'LOGIN_DONE' })).status, 200);
-  assert.equal((await transition(adminCase.id, ae, { status: 'BANK_LOAN' })).status, 400);
+  assert.equal((await transition(adminCase.id, ae, { status: 'BANK_LOAN_DONE' })).status, 400);
   for (const type of ['AADHAAR_FRONT', 'AADHAAR_BACK', 'PAN', 'BANK_PASSBOOK', 'ELECTRICITY_BILL', 'ROOF_PHOTO']) assert.equal((await request(`${adminPath}/documents/${type}/link`, ah, { url: `https://drive.google.com/open?id=${type}` }, 'PUT')).status, 200);
   const docs = await request(`${adminPath}/documents`, ah);
   for (const doc of docs.data) assert.equal((await request(`${adminPath}/review`, ah, { documentId: doc._id, decision: 'VERIFIED' })).status, 200);
   assert.equal((await request(`${adminPath}/documents/PAN/link`, ah, { url: 'https://drive.google.com/open?id=replaced' }, 'PUT')).status, 200);
-  assert.equal((await transition(adminCase.id, ae, { status: 'BANK_LOAN' })).status, 400);
+  assert.equal((await transition(adminCase.id, ae, { status: 'BANK_LOAN_DONE' })).status, 400);
   const updatedDocs = await request(`${adminPath}/documents`, ah);
   const newPan = updatedDocs.data.find(doc => doc.documentType === 'PAN');
   assert.equal((await request(`${adminPath}/review`, ah, { documentId: newPan._id, decision: 'VERIFIED' })).status, 200);
-  assert.equal((await transition(adminCase.id, ae, { status: 'BANK_LOAN' })).status, 200);
+  assert.ok((await request(`${adminPath}/available-actions`, ae)).data.availableTransitions.includes('BANK_LOAN_DONE'));
+  assert.equal((await transition(adminCase.id, ae, { status: 'BANK_LOAN' })).status, 400);
   for (let i = 0; i < 5; i++) assert.equal((await request('/api/auth/login', null, { email: 'ah@example.test', password: 'wrong-password' })).status, 401);
   assert.equal((await request('/api/auth/login', null, { email: 'ah@example.test', password: 'password-test-123' })).status, 401);
   assert.equal((await request(`/api/users/${users.AH.id}/unlock`, be, {})).status, 403);

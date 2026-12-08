@@ -55,7 +55,7 @@ export const getApiReportsCasesXlsx: RequestHandler = async (req, res) => {
   const book = new ExcelJS.Workbook(), sheet = book.addWorksheet('Cases');
   sheet.columns = [{ header: 'Customer code', key: 'code', width: 25 }, { header: 'Customer name', key: 'name', width: 35 }, { header: 'Status', key: 'status', width: 30 }, { header: 'Created', key: 'created', width: 25 }, { header: 'Updated', key: 'updated', width: 25 }];
   const safe = (value: unknown) => { const s = typeof value === 'string' ? value : ''; return /^[\s]*[=+\-@\t\r]/.test(s) ? `'${s}` : s; };
-  for (const row of rows) { const customer = row.customer as unknown as { customerName?: string; customerCode?: string } | null; sheet.addRow({ code: safe(customer?.customerCode), name: safe(customer?.customerName), status: row.status, created: row.createdAt?.toISOString(), updated: row.updatedAt?.toISOString() }); }
+  for (const row of rows) { const customer = row.customer as unknown as { customerName?: string; customerCode?: string } | null; sheet.addRow({ code: safe(customer?.customerCode), name: safe(customer?.customerName), status: row.status === 'BANK_LOAN_DONE' ? 'Online Bank Loan Form Filled' : row.status, created: row.createdAt?.toISOString(), updated: row.updatedAt?.toISOString() }); }
   const bytes = await book.xlsx.writeBuffer();
   res.set('Content-Disposition', 'attachment; filename="process-hub-cases.xlsx"').type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').send(Buffer.from(bytes));
 };

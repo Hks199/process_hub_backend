@@ -10,7 +10,7 @@ import { ProcessCaseModel } from '../process/process-case.model.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
 import { type ProcessRole } from '../process/roles.js';
 import { availableTransitions,type ProcessStatus } from '../process/workflow.js';
-import { actor,caseResponse,dateOnly,documentReadiness,fail,getCase,id,notifyCase,populateCustomers,requireRole,resolveActivityNames,text } from './api.shared.js';
+import { actor,bankApprovalVerified,caseResponse,dateOnly,documentReadiness,fail,getCase,id,notifyCase,populateCustomers,requireRole,resolveActivityNames,text } from './api.shared.js';
 
 export const getApiCases: RequestHandler = async (req, res) => {
   const rows = await ProcessCaseModel.find(caseVisibility(actor(req).role, actor(req).id)).select('customer customerSource status subsidy.status updatedAt assignedAE').sort({ updatedAt: -1 }).limit(200).lean();
@@ -59,14 +59,27 @@ export const getApiCasesByid: RequestHandler = async (req, res) => {
   await item.populate({ path: 'customer', model: item.customerSource === 'PROCESS' ? ProcessCustomerModel : CustomerModel, select: customerFields });
   await item.populate(['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor', 'selectedVendor'].map(path => ({ path, select: 'name role' })));
   await item.populate('history.actor', 'name role');
+  if (['MD', 'PC', 'AH', 'BH', 'BE'].includes(user.role)) await item.populate(['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: 'name role' })));
   const result = await resolveActivityNames(caseResponse(item, user));
-  res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: availableTransitions(item.status as ProcessStatus, user.role, assigned, outstanding).filter(status => status !== 'BANK_LOAN' || readiness?.ready) });
+  res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: availableTransitions(item.status as ProcessStatus, user.role, assigned, outstanding).filter(status => status !== 'BANK_LOAN_DONE' || item.status === 'BANK_LOAN' || readiness?.ready) });
 };
 
 export const postApiCasesByidReview: RequestHandler = async (req, res) => {
-  requireRole(actor(req), 'MD', 'PC', 'AH'); const item = await getCase(req);
+  const reviewer = actor(req); requireRole(reviewer, 'MD', 'PC', 'AH', 'BH'); const item = await getCase(req);
   const documentId = req.body?.documentId ? id(req.body.documentId) : undefined;
+  if (reviewer.role === 'BH') {
+    if (!documentId || item.status !== 'BANK_LOAN_DONE') fail(400, 'Bank approval review is available at Online Bank Loan Form Filled');
+    const document = item.documents.find(d => d._id.toString() === documentId && d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && d.scanStatus === 'CLEAN' && d.key);
+    if (!document) fail(404, 'Current approval letter PDF not found');
+    const decision = text(req.body?.decision, 20);
+    if (!['VERIFIED', 'REJECTED'].includes(decision)) fail(400, 'Choose VERIFIED or REJECTED');
+    const review = { document: document._id, decision: decision as 'VERIFIED' | 'REJECTED', remark: text(req.body?.remark, 1000), reviewedBy: new Types.ObjectId(reviewer.id), reviewedAt: new Date() };
+    item.set('bankApprovalReview', review);
+    item.history.push({ kind: 'REVIEW', actor: new Types.ObjectId(reviewer.id), actorName: reviewer.name, actorRole: reviewer.role, at: new Date(), remark: `Bank approval letter ${decision.toLowerCase()}`, after: { decision, remark: review.remark } });
+    await item.save(); return res.json(caseResponse(item, reviewer));
+  }
   if (documentId) {
+    if (item.documents.some(d => d._id.toString() === documentId && d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION')) fail(403, 'The approval letter must be reviewed by BH');
     const decision = text(req.body?.decision, 20);
     if (!['VERIFIED', 'REJECTED'].includes(decision)) fail(400, 'Choose VERIFIED or REJECTED');
     if (!item.documents.some(d => d._id.toString() === documentId) && !(item.customerSource === 'MANAGEMENT' && await CustomerDocumentModel.exists({ _id: documentId, customer: item.customer }))) fail(404, 'Document not found');
@@ -90,6 +103,7 @@ export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
   const rule = targetRoles[target]; if (!rule) return fail(400, 'Invalid assignment role');
   requireRole(user, 'MD', 'PC', ...rule.roles);
   if (target === 'AE' && !item.adminReview?.customerVerified) fail(400, 'Verify the customer details before assigning an admin executive');
+  if (target === 'BE' && !bankApprovalVerified(item)) fail(400, 'BH must verify the current Digital Approval Letter And Quotation before assigning a bank executive');
   if (target === 'BE' && !['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status)) fail(400, 'Bank assignment is not available at this stage');
   if (target === 'OE' && item.status !== 'MATERIAL_DISPATCHED') fail(400, 'Assign an operation executive after material dispatch');
   if (target === 'VDR' && (!['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(item.status) || verifiedPaise(item.disbursements) <= 0)) fail(400, 'Vendor assignment requires a verified disbursement');
@@ -109,6 +123,6 @@ export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
 export const getBankLoanVendors: RequestHandler = async (req, res) => {
   requireRole(actor(req), 'MD', 'PC', 'AH', 'AE');
   const item = await getCase(req);
-  if (item.status !== 'BANK_LOAN') fail(400, 'Vendor selection is unavailable at this stage');
+  if (!['LOGIN_DONE', 'NAME_MODIFICATION_DONE', 'BANK_LOAN'].includes(item.status)) fail(400, 'Vendor selection is unavailable at this stage');
   res.json(await ProcessUserModel.find({ role: 'VDR', isActive: true }).select('name').sort({ name: 1 }).lean());
 };

@@ -10,7 +10,7 @@ import { ProcessSettingModel } from '../process/process-setting.model.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
 import { parseSubsidyDetails } from '../process/subsidy.js';
 import { STATUSES,validateTransition,type ProcessStatus } from '../process/workflow.js';
-import { actor,availableCaseActions,bucket,caseResponse,dateOnly,documentReadiness,fail,getCase,getCustomerCase,notifyTransition,resolveActivityNames,s3,text } from './api.shared.js';
+import { actor,availableCaseActions,bankApprovalVerified,bucket,caseResponse,dateOnly,documentReadiness,fail,getCase,getCustomerCase,notifyTransition,resolveActivityNames,s3,text } from './api.shared.js';
 
 export const getApiCasesByidAvailableActions: RequestHandler = async (req, res) => { res.json(await availableCaseActions(await getCase(req), actor(req))); };
 
@@ -51,7 +51,7 @@ export const transitionCase: RequestHandler = async (req, res) => {
   const storedLoanPaise = item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0);
   const amount = Number(req.body?.disbursementAmount), loanAmount = Number(req.body?.loanAmount);
   const assigned = isAssigned(user.role, user.id, item);
-  if (to === 'BANK_LOAN' && !(await documentReadiness(item)).ready) fail(400, 'Verify Aadhaar front and back, PAN, bank passbook, electricity bill and roof photo before bank processing');
+  if (to === 'BANK_LOAN_DONE' && item.status !== 'BANK_LOAN' && !(await documentReadiness(item)).ready) fail(400, 'Verify Aadhaar front and back, PAN, bank passbook, electricity bill and roof photo before bank processing');
   let minimumInstallationPhotos = 20;
   if (to === 'INSTALLATION_DONE') {
     const configured = await ProcessSettingModel.findOne({ key: 'min_installation_photos' }).lean();
@@ -63,12 +63,13 @@ export const transitionCase: RequestHandler = async (req, res) => {
   }
   try { validateTransition({ from: item.status as ProcessStatus, to, role: user.role, assigned, remark: text(req.body?.remark, 1000), utr: text(req.body?.utr, 100), loanAmount, disbursementAmount: amount, attachmentKeys: keys, minimumInstallationPhotos, hasOutstandingLoan: storedLoanPaise > totalPaidPaise }); }
   catch (error) { return fail(400, (error as Error).message); }
+  if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && !bankApprovalVerified(item)) fail(400, 'BH must verify the current Digital Approval Letter And Quotation before bank submission');
   if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && !item.assignedBE) fail(400, 'Assign a bank executive before submitting documents to the bank');
   if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && (!item.bankProgress?.status || ['NOT_STARTED', 'DOCUMENT_PREPARATION'].includes(item.bankProgress.status))) item.set('bankProgress.status', 'DOCUMENT_SENT_TO_BANK');
   let selectedBankVendor: { _id: Types.ObjectId; name: string } | null = null;
   if (to === 'BANK_LOAN_DONE') {
     const document = item.documents.find(d => d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && d.scanStatus === 'CLEAN' && d.key);
-    if (!document) fail(400, 'Upload the Digital Approval Letter And Quoatation PDF before completing Bank Loan');
+    if (!document) fail(400, 'Upload the Digital Approval Letter And Quoatation PDF before marking Online Bank Loan Form Filled');
     if (!Types.ObjectId.isValid(req.body?.vendorId)) fail(400, 'Choose an active vendor');
     selectedBankVendor = await ProcessUserModel.findOne({ _id: req.body.vendorId, role: 'VDR', isActive: true }).select('name').lean();
     if (!selectedBankVendor) fail(400, 'Choose an active vendor');
