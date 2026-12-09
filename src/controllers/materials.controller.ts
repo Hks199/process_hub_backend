@@ -11,7 +11,7 @@ export const putApiCasesByidMaterials: RequestHandler = async (req, res) => {
   if (req.body.expectedVersion !== undefined && (!Number.isSafeInteger(req.body.expectedVersion) || req.body.expectedVersion < 0)) fail(400, 'Invalid expected version');
   if (req.body.expectedVersion !== undefined && req.body.expectedVersion !== (item.__v ?? 0)) fail(409, 'The case changed; reload and try again');
   const reason = text(req.body?.reason, 1000);
-  if (['SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(item.status) && !reason) fail(400, 'A reason is required when changing materials after vendor handoff');
+  if (!reason) fail(400, 'A remark is required when adding or changing materials');
   const materials = req.body.materials.map((m: unknown) => {
     if (!m || typeof m !== 'object' || Array.isArray(m)) return fail(400, 'Invalid material');
     const entry = m as Record<string, unknown>;

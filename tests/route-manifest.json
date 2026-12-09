@@ -12,6 +12,7 @@
   "GET /api/cases/:id/timeline",
   "GET /api/cases/:id/uploads/pending",
   "GET /api/cases/page",
+  "GET /api/cases/vendors",
   "GET /api/customers",
   "GET /api/customers/:customerId/available-actions",
   "GET /api/customers/:customerId/timeline",

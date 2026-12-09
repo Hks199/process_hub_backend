@@ -5,7 +5,6 @@ import bcrypt from 'bcryptjs';
 import ExcelJS from 'exceljs';
 import { Readable } from 'node:stream';
 import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
-import { startFakeClamd } from './helpers/fake-clamd.mjs';
 const objects = new Map(); let failStorage = false;
 S3Client.prototype.send = async function(command) {
  if (command instanceof GetObjectCommand) {const object=objects.get(command.input.Key);if(!object)throw new Error('Missing object');return {Body:Readable.from([object.bytes]),ContentLength:object.bytes.length};}
@@ -14,7 +13,6 @@ S3Client.prototype.send = async function(command) {
  objects.set(command.input.Key, {bytes:Buffer.from(command.input.Body),type:command.input.ContentType,metadata:command.input.Metadata}); return {};
 };
 process.env.PROCESS_S3_BUCKET='synthetic-test-bucket';process.env.AWS_REGION='us-east-1';
-const scanner=await startFakeClamd();process.env.MALWARE_SCAN_HOST='127.0.0.1';process.env.MALWARE_SCAN_PORT=String(scanner.port);
 process.env.MONGODB_URI='mongodb://127.0.0.1:27091';
 process.env.PROCESS_DATABASE_NAME=`process_hub_import_test_${process.pid}`;
 process.env.MANAGEMENT_DATABASE_NAME='management_import_test';
@@ -46,10 +44,9 @@ try{
  const bytes=Buffer.from(await wb.xlsx.writeBuffer()),ct={'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'};
  const denied=await req('/api/imports/customers/preview','POST',bytes,be,ct);assert.equal(denied.status,403);
  const preview=await req('/api/imports/customers/preview','POST',bytes,md,ct);assert.equal(preview.status,200);assert.equal(preview.result.rows[0].errors.length,0);
- delete process.env.MALWARE_SCAN_HOST;assert.equal((await req('/api/imports/customers/confirm','POST',bytes,md,{...ct,'x-workbook-sha256':preview.result.sha256})).status,503);assert.equal(await ProcessCustomerModel.countDocuments({customerName:'Test User'}),0);process.env.MALWARE_SCAN_HOST='127.0.0.1';
  failStorage=true;assert.equal((await req('/api/imports/customers/confirm','POST',bytes,md,{...ct,'x-workbook-sha256':preview.result.sha256})).status,503);assert.equal(await ProcessCustomerModel.countDocuments({customerName:'Test User'}),0);failStorage=false;
  const confirm=await req('/api/imports/customers/confirm','POST',bytes,md,{...ct,'x-workbook-sha256':preview.result.sha256});assert.equal(confirm.status,200);assert.equal(confirm.result.results[0].status,'IMPORTED');
- const job=await req(`/api/imports/customers/jobs/${confirm.result.jobId}`,'GET',null,md);assert.equal(job.status,200);assert.equal(job.result.imported,1);assert.equal(job.result.status,'COMPLETED');assert.equal(job.result.workbookStorageStatus,'STORED');assert.equal(job.result.workbookStorageKey,undefined);assert.equal(objects.size,1);const saved=[...objects.values()][0];assert.deepEqual(saved.bytes,bytes);assert.equal(saved.type,ct['Content-Type']);assert.equal(saved.metadata.sha256,preview.result.sha256);
+ const job=await req(`/api/imports/customers/jobs/${confirm.result.jobId}`,'GET',null,md);assert.equal(job.status,200);assert.equal(job.result.imported,1);assert.equal(job.result.status,'COMPLETED');assert.equal(job.result.workbookStorageStatus,'STORED');assert.equal(job.result.workbookStorageKey,undefined);assert.equal(objects.size,1);const saved=[...objects.values()][0];assert.deepEqual(saved.bytes,bytes);assert.equal(saved.type,ct['Content-Type']);assert.equal(saved.metadata.sha256,preview.result.sha256);assert.equal(saved.metadata.scan,undefined);
  assert.equal((await req(`/api/imports/customers/jobs/${confirm.result.jobId}`,'GET',null,be)).status,403);
  const savedPreview=await req(`/api/imports/customers/jobs/${confirm.result.jobId}/preview`,'GET',null,md);assert.equal(savedPreview.status,200);assert.equal(savedPreview.result.rows[0].customer.customerName,'Test User');assert.equal(savedPreview.result.rows[0].status,'IMPORTED');assert.deepEqual(savedPreview.result.rows[0].documentTypes,['AADHAAR_FRONT']);assert.equal(JSON.stringify(savedPreview.result).includes('drive.google.com'),false);
  assert.equal((await req(`/api/imports/customers/jobs/${confirm.result.jobId}/preview`,'GET',null,be)).status,403);
@@ -95,9 +92,9 @@ try{
  const bankCase=await ProcessCaseModel.create({customer:new (await import('mongoose')).Types.ObjectId(),customerSource:'PROCESS',status:'BANK_LOAN',assignedAE:ae2._id});
  const bankList=await req('/api/cases/page','GET',null,bh);assert.equal(bankList.result.items.find(item=>item._id===bankCase.id).assignedAE.name,'AE Two');
  const bankDetail=await req(`/api/cases/${bankCase.id}`,'GET',null,bh);assert.equal(bankDetail.status,200);assert.equal(bankDetail.result.assignedAE.name,'AE Two');
- assert.equal((await req(`/api/cases/${caseId}`,'GET',null,bh)).status,404);
+ assert.equal((await req(`/api/cases/${caseId}`,'GET',null,bh)).status,200);
 
- const deniedDoc=await req(`/api/cases/${caseId}/documents`,'GET',null,be);assert.equal(deniedDoc.status,403);
+ const deniedDoc=await req(`/api/cases/${caseId}/documents`,'GET',null,be);assert.equal(deniedDoc.status,404);
  const docs=await req(`/api/cases/${caseId}/documents`,'GET',null,md);assert.equal(docs.result.length,1);
  const review=await req(`/api/cases/${caseId}/review`,'POST',JSON.stringify({documentId:docs.result[0]._id,decision:'VERIFIED'}),md,{'Content-Type':'application/json'});assert.equal(review.status,200);
  const reviewed=await req(`/api/cases/${caseId}/documents`,'GET',null,md);assert.equal(reviewed.result[0].verificationStatus,'VERIFIED');
@@ -132,4 +129,4 @@ try{
  const hidden=await req('/api/cases/page?from=2025-02-16&to=2025-02-16','GET',null,be);assert.equal(hidden.status,200);assert.equal(hidden.result.items.length,0);
 
  console.log('Disposable MongoDB import, duplicate retry, document replacement, and role isolation checks passed.');
-}finally{if(server)await new Promise(resolve=>server.close(resolve));await disconnectDatabase();await scanner.close()}
+}finally{if(server)await new Promise(resolve=>server.close(resolve));await disconnectDatabase();}

@@ -57,7 +57,7 @@ test('login identifiers are normalized and invalid selectors are rejected', () =
 });
 import { availableTransitions, validateTransition } from '../dist/process/workflow.js';
 import { canManageDynamicValues } from '../dist/process/roles.js';
-import { caseVisibility, isAssigned } from '../dist/process/access.js';
+import { caseReadVisibility, caseVisibility, isAssigned, visibleCaseStages } from '../dist/process/access.js';
 import { validNewPassword } from '../dist/process/password.js';
 import { decodeCaseCursor, encodeCaseCursor } from '../dist/process/pagination.js';
 import { toPaise, verifiedPaise } from '../dist/process/money.js';
@@ -95,6 +95,21 @@ test('case visibility restricts executives to their own assignments and relevant
   assert.ok(!bankScope.status.$in.includes('ADMIN_REVIEW'));
   assert.deepEqual(caseVisibility('MD', 'user-3'), {});
   assert.deepEqual(caseVisibility('AH', 'user-4'), {});
+});
+
+test('visible stages follow role-based case visibility', () => {
+  for (const role of ['BE', 'OH', 'OE', 'VDR', 'DISCOM']) {
+    const scope = caseVisibility(role, 'user-1');
+    assert.deepEqual(visibleCaseStages(role, 'user-1').slice().sort(), scope.status.$in.filter(stage => stage !== 'BANK_LOAN').slice().sort());
+  }
+  assert.ok(visibleCaseStages('AE', 'user-1').includes('INSTALLATION_DONE'));
+  assert.ok(visibleCaseStages('MD', 'user-1').includes('ADMIN_REVIEW'));
+  assert.deepEqual(visibleCaseStages('BH', 'user-1'), visibleCaseStages('MD', 'user-1'));
+  assert.deepEqual(caseReadVisibility('BH', 'user-1'), {});
+  assert.ok(!caseVisibility('BH', 'user-1').status.$in.includes('INSTALLATION_DONE'));
+  assert.deepEqual(caseReadVisibility('BE', 'user-1'), caseVisibility('BE', 'user-1'));
+  assert.ok(!visibleCaseStages('OH', 'user-1').includes('BANK_LOAN_DONE'));
+  assert.ok(!visibleCaseStages('BE', 'user-1').includes('INSTALLATION_DONE'));
 });
 
 test('assignment checks use the specific role and acting user', () => {

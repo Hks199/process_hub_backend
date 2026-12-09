@@ -33,9 +33,11 @@ try {
   assert.equal((await request(`${root}/assign`, oh, { role: 'VDR', userId: users.VDR.id })).status, 200);
   assert.equal((await request(root, vendor)).status, 404);
   assert.equal((await request(`${root}/transition`, oh, { status: 'SEND_TO_VENDOR' })).status, 400);
-  const first = await request(`${root}/materials`, oh, { materials: [{ name: 'Panel', quantity: 4, unit: 'pcs', specification: '500W', brand: 'Brand A', remarks: 'Roof' }] }, 'PUT');
+  assert.equal((await request(`${root}/materials`, oh, { materials: [{ name: 'Panel', quantity: 4, unit: 'pcs' }] }, 'PUT')).status, 400);
+  const first = await request(`${root}/materials`, oh, { materials: [{ name: 'Panel', quantity: 4, unit: 'pcs', specification: '500W', brand: 'Brand A', remarks: 'Roof' }], reason: 'Initial materials' }, 'PUT');
   assert.equal(first.status, 200); assert.equal(first.data.materialRevision, 1);
   assert.equal(first.data.materials[0].specification, '500W');
+  assert.ok(first.data.history.some(entry=>entry.kind==='MATERIAL'&&entry.remark==='Initial materials'));
   assert.equal((await request(`${root}/transition`, oh, { status: 'SEND_TO_VENDOR' })).status, 200);
   assert.equal((await request(root, other)).status, 404);
   assert.equal((await request(root, vendor)).status, 200);
@@ -43,6 +45,7 @@ try {
   assert.equal((await request(`${root}/materials`, oh, { materials: [{ name: 'Panel', quantity: 5 }], reason: 'Change', expectedVersion: 999 }, 'PUT')).status, 409);
   const revised = await request(`${root}/materials`, oh, { materials: [{ name: 'Panel', quantity: 5 }], reason: 'Capacity updated' }, 'PUT');
   assert.equal(revised.status, 200); assert.equal(revised.data.materialRevision, 2);
+  assert.ok(revised.data.history.some(entry=>entry.kind==='MATERIAL'&&entry.remark==='Capacity updated'));
   const alerts = await request('/api/notifications', vendor);
   assert.ok(alerts.data.items.some(notification => notification.message.includes('revision 2')));
   assert.equal((await request(`${root}/transition`, vendor, { status: 'MATERIAL_NOT_AVAILABLE', remark: 'Awaiting stock' })).status, 400);

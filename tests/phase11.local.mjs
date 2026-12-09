@@ -41,6 +41,17 @@ try {
   assert.equal(await createOverdueReminders(new Date('2026-01-01')),0);
   const aeNotifications=await request('/api/notifications',ae);
   assert.equal(aeNotifications.data.items.length,1); assert.match(aeNotifications.data.items[0].message,/Admin follow-up/);
+  assert.equal(aeNotifications.data.unreadCount,1);
+  const pcCount=(await request('/api/notifications',pc)).data.unreadCount;
+  const bulk=Array.from({length:105},(_,i)=>({targetRole:'AE',message:`Older notice ${i}`,createdAt:new Date('2020-01-01'),readBy:[]}));
+  await ProcessCaseModel.updateOne({customer:customer._id},{$push:{notifications:{$each:bulk}}});
+  let feed=await request('/api/notifications',ae);assert.equal(feed.data.unreadCount,106);assert.equal(feed.data.items.length,100);assert.equal(feed.data.hasMore,true);
+  const notice=feed.data.items[0];assert.equal((await request(`/api/cases/${notice.caseId}/notifications/${notice.id}/read`,ae,{})).status,204);
+  feed=await request('/api/notifications',ae);assert.equal(feed.data.unreadCount,105);assert.ok(!feed.data.items.some(item=>item.id===notice.id));
+  assert.equal((await request(`/api/cases/${notice.caseId}/notifications/${notice.id}/read`,ae,{})).status,204);
+  assert.equal((await request('/api/notifications',ae)).data.unreadCount,105);
+  assert.equal((await request('/api/notifications',pc)).data.unreadCount,pcCount);
+
   assert.equal((await request('/api/dashboard?from=2020-02-30',md)).status,400);
   assert.equal((await request('/api/reports/cases.xlsx',ae)).status,403);
   r=await request('/api/reports/cases.xlsx',md); assert.equal(r.status,200); const book=new ExcelJS.Workbook(); await book.xlsx.load(r.data); assert.equal(book.worksheets[0].getCell('B2').value, '\'=HYPERLINK("bad")');
@@ -59,9 +70,9 @@ try {
   assert.equal((await request('/api/master-data',md,{category:'MATERIAL_UNIT',code:'PCS',label:'Pieces'})).status,201);
   const operation=await ProcessCaseModel.create({customer:new Types.ObjectId(),status:'DISBURSEMENT_DONE'});
   const materialPath=`/api/cases/${operation.id}/materials`;
-  assert.equal((await request(materialPath,oh,{materials:[{name:'Other',unit:'Pieces',quantity:1}]},'PUT')).status,400);
-  assert.equal((await request(materialPath,oh,{materials:[{name:'Panel',unit:'Pieces',quantity:1}]},'PUT')).status,200);
+  assert.equal((await request(materialPath,oh,{materials:[{name:'Other',unit:'Pieces',quantity:1}],reason:'Initial'},'PUT')).status,400);
+  assert.equal((await request(materialPath,oh,{materials:[{name:'Panel',unit:'Pieces',quantity:1}],reason:'Initial'},'PUT')).status,200);
   assert.equal((await request(`/api/master-data/${material.data._id}`,md,{isActive:false,expectedVersion:material.data.__v},'PATCH')).status,200);
-  assert.equal((await request(materialPath,oh,{materials:[{name:'Panel',unit:'Pieces',quantity:2}]},'PUT')).status,200);
+  assert.equal((await request(materialPath,oh,{materials:[{name:'Panel',unit:'Pieces',quantity:2}],reason:'Updated'},'PUT')).status,200);
   console.log('Phase 11 dashboard scope, finance, export and master-data checks passed');
 } finally { if(server) await new Promise(resolve=>server.close(resolve)); await disconnectDatabase(); }

@@ -25,8 +25,8 @@ MD, PC and AH can see all cases. AE sees assigned cases. BE sees assigned cases 
 | Follow-ups | `POST /cases/:id/notes`, `POST /cases/:id/follow-ups`, `POST /cases/:id/follow-ups/:followUpId/complete` | Follow-ups are filtered by admin/bank access; open overdue items generate in-app reminders while the server is running. |
 | Banking | `PUT /cases/:id/bank-progress` | MD/PC/BH/assigned BE; does not verify a disbursement. |
 | Materials | `PUT /cases/:id/materials` | MD/PC/OH at eligible stages. Uses optional `expectedVersion` and requires a reason for revisions after vendor handoff. |
-| Customer documents | `GET /cases/:id/documents`, `GET /cases/:id/documents/:documentId`, `PUT /cases/:id/documents/:type/link`, `PUT /cases/:id/documents/:type/content` | Admin roles within scope. Replacements retain only the current reference. Binary content is scanned before storage. |
-| Installation uploads | `GET /cases/:id/uploads/pending`, `POST /cases/:id/uploads`, `PUT /cases/:id/uploads/:uploadId/content`, `DELETE /cases/:id/uploads/:uploadId`, `GET /cases/:id/attachments/:attachmentId` | Case/role scope applies. Registration precedes a scanned binary upload; completed stage transitions consume uploaded keys. Signed download URLs are short-lived. |
+| Customer documents | `GET /cases/:id/documents`, `GET /cases/:id/documents/:documentId`, `PUT /cases/:id/documents/:type/link`, `PUT /cases/:id/documents/:type/content` | Admin roles within scope. Replacements retain only the current reference. Binary content is validated and stored without malware scanning. |
+| Installation uploads | `GET /cases/:id/uploads/pending`, `POST /cases/:id/uploads`, `PUT /cases/:id/uploads/:uploadId/content`, `DELETE /cases/:id/uploads/:uploadId`, `GET /cases/:id/attachments/:attachmentId` | Case/role scope applies. Registration precedes a validated binary upload; completed stage transitions consume uploaded keys. Signed download URLs are short-lived. |
 
 ## Stage sequence
 

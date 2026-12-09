@@ -6,7 +6,6 @@ import { ProcessCustomerModel } from '../models/process-customer.model.js';
 import { ProcessCaseModel } from '../process/process-case.model.js';
 import { customerTemplate,readWorkbook } from '../services/workbook.js';
 import { decodeCaseCursor,encodeCaseCursor } from '../process/pagination.js';
-import { MalwareScanError,scanUpload } from '../services/malware-scan.js';
 import { actor,bucket,dateOnly,fail,id,requireRole,s3 } from './api.shared.js';
 
 
@@ -103,17 +102,13 @@ export const postApiImportsCustomersConfirm: RequestHandler = async (req, res) =
   const digest = createHash('sha256').update(req.body).digest('hex');
   if (req.get('x-workbook-sha256') !== digest) fail(400, 'Preview this workbook before confirming');
   if (!bucket || !process.env.AWS_REGION) fail(503, 'Workbook storage is not configured');
-  try { await scanUpload(req.body); } catch (error) {
-    if (error instanceof MalwareScanError && error.reason === 'INFECTED') fail(422, 'Workbook failed malware screening');
-    fail(503, 'Malware scanner is unavailable');
-  }
   await ProcessCustomerModel.createIndexes();
   const key = `process-hub/imports/${randomUUID()}.xlsx`;
   const job = await ImportJobModel.create({ workbookSha256: digest, workbookStorageKey: key, workbookStorageStatus: 'PENDING', createdBy: actor(req).id, status: 'IN_PROGRESS' });
   const results: { row: number; status: string; errors?: string[] }[] = [];
   try {
   try {
-    await s3.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: req.body, ContentType: workbookContentType, Metadata: { sha256: digest, scan: 'clean' }, IfNoneMatch: '*' }));
+    await s3.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: req.body, ContentType: workbookContentType, Metadata: { sha256: digest }, IfNoneMatch: '*' }));
   } catch {
     await ImportJobModel.updateOne({ _id: job._id }, { $set: { workbookStorageStatus: 'FAILED' } });
     fail(503, 'Could not archive workbook; no customers were imported');

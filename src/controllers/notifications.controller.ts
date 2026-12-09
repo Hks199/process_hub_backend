@@ -12,10 +12,14 @@ export const getApiNotifications: RequestHandler = async (req, res) => {
   const rows = await ProcessCaseModel.aggregate([
     { $match: scope }, { $unwind: '$notifications' },
     { $match: { $or: [{ 'notifications.targetRole': user.role }, { 'notifications.targetUser': userId }] } },
-    { $sort: { 'notifications.createdAt': -1, 'notifications._id': -1 } }, { $limit: 101 },
-    { $project: { _id: 0, id: '$notifications._id', caseId: '$_id', message: '$notifications.message', createdAt: '$notifications.createdAt', read: { $in: [userId, { $ifNull: ['$notifications.readBy', []] }] } } }
+    { $facet: {
+      items: [{ $project: { _id: 0, id: '$notifications._id', caseId: '$_id', message: '$notifications.message', createdAt: '$notifications.createdAt', read: { $in: [userId, { $ifNull: ['$notifications.readBy', []] }] } } },
+        { $sort: { read: 1, createdAt: -1, id: -1 } }, { $limit: 101 }],
+      unread: [{ $match: { 'notifications.readBy': { $ne: userId } } }, { $count: 'count' }]
+    } }
   ]).option({ maxTimeMS: 10000 });
-  res.json({ items: rows.slice(0, 100), hasMore: rows.length > 100 });
+  const result = rows[0];
+  res.json({ items: result.items.slice(0, 100), hasMore: result.items.length > 100, unreadCount: result.unread[0]?.count ?? 0 });
 };
 
 export const postApiCasesByidNotificationsBynotificationIdRead: RequestHandler = async (req, res) => {

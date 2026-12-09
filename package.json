@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "npm run build && node tests/config.test.mjs && node tests/malware.test.mjs && node tests/workflow.test.mjs && node tests/health.test.mjs && node tests/workbook.test.mjs && node tests/routes.test.mjs",
+    "test": "npm run build && node tests/config.test.mjs && node tests/workflow.test.mjs && node tests/health.test.mjs && node tests/workbook.test.mjs && node tests/routes.test.mjs",
     "test:integration": "npm run build && node scripts/test-integration.mjs",
     "start": "node dist/server.js",
     "dev": "tsx watch src/server.ts",

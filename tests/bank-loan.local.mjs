@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import bcrypt from 'bcryptjs';
 import { Types } from 'mongoose';
 import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
-import { startFakeClamd } from './helpers/fake-clamd.mjs';
 const objects = new Map();
 S3Client.prototype.send = async function(command) {
   if (command instanceof PutObjectCommand) { objects.set(command.input.Key, command.input.Body); return {}; }
@@ -15,7 +14,6 @@ process.env.PROCESS_DATABASE_NAME = `process_hub_bank_completion_test_${process.
 process.env.MANAGEMENT_DATABASE_NAME = 'management_bank_completion_test';
 process.env.JWT_SECRET = 'bank-completion-test-secret-at-least-32-characters';
 process.env.PROCESS_S3_BUCKET = 'fake-test-bucket'; process.env.AWS_REGION = 'us-east-1'; process.env.LOG_LEVEL = 'silent';
-const scanner = await startFakeClamd(); process.env.MALWARE_SCAN_HOST = '127.0.0.1'; process.env.MALWARE_SCAN_PORT = String(scanner.port);
 const { connectDatabase, disconnectDatabase } = await import('../dist/database/connection.js');
 const { ProcessUserModel } = await import('../dist/process/process-user.model.js');
 const { ProcessCaseModel } = await import('../dist/process/process-case.model.js');
@@ -37,7 +35,6 @@ try {
   assert.equal((await request(`${root}/transition`,ae,{status:'BANK_LOAN_DONE',vendorId:users.vendor.id})).status,400);
   assert.equal((await request(`${doc}/link`,ah,{url:'https://drive.google.com/file/d/test/view'},'PUT')).status,400);
   assert.equal((await request(`${doc}/content`,ae,Buffer.from('invalid'),'PUT','application/pdf')).status,400);
-  assert.equal((await request(`${doc}/content`,ae,Buffer.from('%PDF-TEST-INFECTED'),'PUT','application/pdf')).status,422);
   assert.equal((await request(`${doc}/content`,other,Buffer.from('%PDF-example'),'PUT','application/pdf')).status,404);
   assert.equal((await request(`${doc}/content`,ae,Buffer.from('%PDF-example'),'PUT','application/pdf')).status,200);
   assert.equal(objects.size,1);
@@ -45,7 +42,7 @@ try {
   assert.equal((await request(`${root}/transition`,ae,{status:'BANK_LOAN_DONE',vendorId:users.be.id})).status,400);
   assert.equal((await request(`${root}/transition`,be,{status:'BANK_LOAN_DONE',vendorId:users.vendor.id})).status,400);
   assert.equal((await request(`${root}/transition`,ae,{status:'BANK_LOAN_DONE',vendorId:users.vendor.id})).status,200);
-  const saved=await ProcessCaseModel.findById(item.id); assert.equal(saved.status,'BANK_LOAN_DONE'); assert.equal(String(saved.selectedVendor),users.vendor.id); assert.equal(saved.assignedVendor,undefined);
+  const saved=await ProcessCaseModel.findById(item.id); assert.equal(saved.status,'BANK_LOAN_DONE'); assert.equal(String(saved.selectedVendor),users.vendor.id); assert.equal(saved.assignedVendor,undefined); assert.equal(saved.documents.find(d=>d.documentType==='DIGITAL_APPROVAL_LETTER_AND_QUOTATION').scanStatus,'NOT_SCANNED');
   let approval=(await request(`${root}/documents`,bh)).data.find(d=>d.documentType==='DIGITAL_APPROVAL_LETTER_AND_QUOTATION');
   assert.equal(approval.verificationStatus,'PENDING');
   assert.equal((await request(`${root}/assign`,bh,{role:'BE',userId:users.be.id})).status,400);
@@ -73,4 +70,4 @@ try {
   assert.equal((await request(`${root}/available-actions`,vendor)).status,404);
   assert.equal((await request(`${doc}/content`,ah,Buffer.from('%PDF-new'),'PUT','application/pdf')).status,400);
   console.log('Bank loan completion authorization, PDF validation, vendor selection and handoff passed');
-} finally {if(server)await new Promise(resolve=>server.close(resolve));await disconnectDatabase();await scanner.close();}
+} finally {if(server)await new Promise(resolve=>server.close(resolve));await disconnectDatabase();}

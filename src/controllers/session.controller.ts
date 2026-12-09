@@ -2,7 +2,6 @@ import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from '@aws-sd
 import { randomUUID } from 'node:crypto';
 import { logger } from '../config/logger.js';
 import { matchesFileSignature } from '../process/file-signature.js';
-import { MalwareScanError, scanUpload } from '../services/malware-scan.js';
 import bcrypt from 'bcryptjs';
 import type { RequestHandler } from 'express';
 import { ProcessSessionModel } from '../models/process-session.model.js';
@@ -92,7 +91,6 @@ export const putProfilePhoto: RequestHandler = async (req, res) => {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(type) || !Buffer.isBuffer(req.body) || !req.body.length || req.body.length > 2 * 1024 * 1024 || !matchesFileSignature(req.body, type)) return fail(400, 'Choose a valid JPEG, PNG or WebP picture up to 2 MB');
   if (!bucket) return fail(503, 'File storage is not configured');
   await self(actor(req).id);
-  try { await scanUpload(req.body); } catch (error) { if (error instanceof MalwareScanError && error.reason === 'INFECTED') return fail(422, 'File failed malware screening'); return fail(503, 'Malware scanner is unavailable'); }
   const key = `process-hub/profiles/${actor(req).id}/${randomUUID()}`;
   await s3.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: req.body, ContentType: type }));
   let previous;

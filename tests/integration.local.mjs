@@ -55,8 +55,8 @@ try {
   await request(`${path}/transition`, { token: users.BE.token, method: 'POST', body: { status: 'DISBURSEMENT_SUBMITTED', utr: 'UTR-1', loanAmount: 100, disbursementAmount: 40 } });
   await request(`${path}/transition`, { token: users.BE.token, method: 'POST', body: { status: 'DISBURSEMENT_DONE' }, expected: 400 });
   await request(`${path}/transition`, { token: users.BH.token, method: 'POST', body: { status: 'DISBURSEMENT_DONE' } });
-  await request(`${path}/materials`, { token: users.OH.token, method: 'PUT', body: { materials: [{ name: 'Panel', quantity: 2, unit: 'wrong' }] }, expected: 400 });
-  await request(`${path}/materials`, { token: users.OH.token, method: 'PUT', body: { materials: [{ name: 'Panel', quantity: 2, unit: 'pieces' }] } });
+  await request(`${path}/materials`, { token: users.OH.token, method: 'PUT', body: { materials: [{ name: 'Panel', quantity: 2, unit: 'wrong' }], reason: 'Initial' }, expected: 400 });
+  await request(`${path}/materials`, { token: users.OH.token, method: 'PUT', body: { materials: [{ name: 'Panel', quantity: 2, unit: 'pieces' }], reason: 'Initial' } });
   await request(`${path}/assign`, { token: users.OH.token, method: 'POST', body: { role: 'VDR', userId: users.VDR.id } });
   await request(`${path}/transition`, { token: users.OH.token, method: 'POST', body: { status: 'SEND_TO_VENDOR' } });
   await request(`${path}/transition`, { token: users.VDR.token, method: 'POST', body: { status: 'MATERIAL_DISPATCHED' } });
@@ -76,7 +76,8 @@ try {
   for (let i = 0; i < 20; i++) photos.push(await upload(users.OE.token, 'INSTALLATION_PHOTO', 'image/png', png));
   await request(`${path}/transition`, { token: users.OE.token, method: 'POST', body: { status: 'INSTALLATION_DONE', attachmentKeys: photos } });
   const dcr = await upload(users.VDR.token, 'DCR_CERTIFICATE', 'application/pdf', Buffer.from('%PDF-1.4\n% Integration certificate\n%%EOF'));
-  await request(`${path}/transition`, { token: users.VDR.token, method: 'POST', body: { status: 'DCR_DONE', attachmentKeys: [dcr] } });
+  const invoice = await upload(users.VDR.token, 'VENDOR_INVOICE', 'application/pdf', Buffer.from('%PDF-test-invoice'));
+  await request(`${path}/transition`, { token: users.VDR.token, method: 'POST', body: { status: 'DCR_DONE', attachmentKeys: [dcr, invoice] } });
   for (const status of ['NET_METERING_IN_PROCESS','NET_METERING_DONE','GENERATION_METER_SENT_TO_OH']) await request(`${path}/transition`, { token: users.DISCOM.token, method: 'POST', body: { status } });
   await request(`${path}/transition`, { token: users.OH.token, method: 'POST', body: { status: 'GENERATION_METER_INSTALLED' } });
   for (const status of ['INSPECTION_DONE','GENERATION_METER_ON']) await request(`${path}/transition`, { token: users.DISCOM.token, method: 'POST', body: { status } });

@@ -1,5 +1,5 @@
 import type { ProcessRole } from './roles.js';
-import type { ProcessStatus } from './workflow.js';
+import { STATUSES, type ProcessStatus } from './workflow.js';
 
 /** Database filter applied before returning or changing a case. */
 export function caseVisibility(role: ProcessRole, userId: string): Record<string, unknown> {
@@ -14,6 +14,18 @@ export function caseVisibility(role: ProcessRole, userId: string): Record<string
     DISCOM: ['NAME_CHANGE', 'NAME_MODIFICATION_DONE', 'DCR_DONE', 'NET_METERING_IN_PROCESS', 'NET_METERING_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED', 'INSPECTION_DONE', 'GENERATION_METER_ON']
   };
   return { status: { $in: stages[role] ?? [] } };
+}
+
+/** BH may view cases across the pipeline without gaining new write access. */
+export function caseReadVisibility(role: ProcessRole, userId: string): Record<string, unknown> {
+  return role === 'BH' ? {} : caseVisibility(role, userId);
+}
+
+/** Stage options follow the case-read scope. */
+export function visibleCaseStages(role: ProcessRole, userId: string): ProcessStatus[] {
+  const scope = caseReadVisibility(role, userId);
+  const status = scope.status as { $in?: ProcessStatus[] } | undefined;
+  return STATUSES.filter(stage => stage !== 'BANK_LOAN' && (!status?.$in || status.$in.includes(stage)));
 }
 
 type Reference = { toString(): string } | null | undefined;

@@ -30,7 +30,6 @@ import { currentDepartments, currentResponsibleRoles } from '../process/tasks.js
 import { BANK_PROGRESS, validBankProgress, type BankProgressStatus } from '../process/bank-progress.js';
 import { matchesFileSignature } from '../process/file-signature.js';
 import { parseMeteringDetails } from '../process/metering.js';
-import { MalwareScanError, scanUpload } from '../services/malware-scan.js';
 import { parseSubsidyDetails } from '../process/subsidy.js';
 import { appConfig } from '../config/env.config.js';
 import { logger, safeErrorFields } from '../config/logger.js';

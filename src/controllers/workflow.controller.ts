@@ -57,7 +57,7 @@ export const transitionCase: RequestHandler = async (req, res) => {
     const configured = await ProcessSettingModel.findOne({ key: 'min_installation_photos' }).lean();
     if (configured) {
       const value = configured.values?.[0];
-      if (configured.values?.length !== 1 || typeof value !== 'string' || !/^(?:[2-9]\d|100)$/.test(value)) fail(503, 'The configured installation photo minimum is invalid');
+      if (configured.values?.length !== 1 || typeof value !== 'string' || !/^(?:[1-9]\d?|100)$/.test(value)) fail(503, 'The configured installation photo minimum is invalid');
       minimumInstallationPhotos = Number(value);
     }
   }
@@ -68,7 +68,7 @@ export const transitionCase: RequestHandler = async (req, res) => {
   if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && (!item.bankProgress?.status || ['NOT_STARTED', 'DOCUMENT_PREPARATION'].includes(item.bankProgress.status))) item.set('bankProgress.status', 'DOCUMENT_SENT_TO_BANK');
   let selectedBankVendor: { _id: Types.ObjectId; name: string } | null = null;
   if (to === 'BANK_LOAN_DONE') {
-    const document = item.documents.find(d => d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && d.scanStatus === 'CLEAN' && d.key);
+    const document = item.documents.find(d => d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && ['CLEAN', 'NOT_SCANNED'].includes(d.scanStatus ?? '') && d.key);
     if (!document) fail(400, 'Upload the Digital Approval Letter And Quoatation PDF before marking Online Bank Loan Form Filled');
     if (!Types.ObjectId.isValid(req.body?.vendorId)) fail(400, 'Choose an active vendor');
     selectedBankVendor = await ProcessUserModel.findOne({ _id: req.body.vendorId, role: 'VDR', isActive: true }).select('name').lean();
@@ -91,10 +91,23 @@ export const transitionCase: RequestHandler = async (req, res) => {
     if (to === 'SUBSIDY_DONE') item.set('subsidy.completedBy', new Types.ObjectId(user.id));
   }
   if (['INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'INSTALLATION_DONE'].includes(to) && !item.assignedOE) fail(400, 'Assign an operation executive before updating installation');
-  if (to === 'SEND_TO_VENDOR' && !item.assignedVendor) fail(400, 'Assign a vendor first');
-  if (to === 'SEND_TO_VENDOR' && totalPaidPaise <= 0) fail(400, 'A verified disbursement is required before sending to the vendor');
-  if (to === 'SEND_TO_VENDOR' && !item.materials.length) fail(400, 'Add material requirements before sending to the vendor');
-  if (to === 'SEND_TO_VENDOR' && !await ProcessUserModel.exists({ _id: item.assignedVendor, role: 'VDR', isActive: true })) fail(400, 'An active vendor must be assigned');
+  let vendorHandoff: { vendor: string } | undefined;
+  if (to === 'SEND_TO_VENDOR') {
+    if (totalPaidPaise <= 0) fail(400, 'A verified disbursement is required before sending to the vendor');
+    if (!item.materials.length) fail(400, 'Save material requirements before sending to the vendor');
+    // New cases use the vendor selected during loan processing. Legacy cases may already have a vendor assignment.
+    const vendorId = item.selectedVendor ?? item.assignedVendor;
+    if (!vendorId) fail(400, 'Select or assign a vendor before sending the case');
+    const vendor = await ProcessUserModel.findOne({ _id: vendorId, role: 'VDR', isActive: true }).select('name').lean();
+    if (!vendor) fail(400, 'The selected vendor is inactive or unavailable; contact an administrator');
+    vendorHandoff = { vendor: vendor.name };
+    const previousId = item.assignedVendor?.toString();
+    if (previousId !== vendor._id.toString()) {
+      const previous = previousId ? await ProcessUserModel.findById(previousId).select('name').lean() : null;
+      item.assignedVendor = vendor._id;
+      item.history.push({ kind: 'ASSIGNMENT', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, at: new Date(), remark: 'Vendor assigned automatically when the case was sent', before: { role: 'VDR', userId: previousId, userName: previousId ? previous?.name || 'Unknown user' : 'Unassigned' }, after: { role: 'VDR', userId: vendor._id.toString(), userName: vendor.name } });
+    }
+  }
   let dispatchUpdate: { expectedDispatchDate?: Date; remark: string; updatedBy: Types.ObjectId; updatedAt: Date; dispatchedAt?: Date } | undefined;
   if (to === 'MATERIAL_NOT_AVAILABLE') {
     dispatchUpdate = { expectedDispatchDate: dateOnly(req.body?.expectedDispatchDate), remark: text(req.body?.remark, 1000), updatedBy: new Types.ObjectId(user.id), updatedAt: new Date() };
@@ -138,20 +151,24 @@ export const transitionCase: RequestHandler = async (req, res) => {
     item.rejectedDisbursements.push({ amount: item.pendingDisbursement.amount, amountPaise: item.pendingDisbursement.amountPaise ?? toPaise(item.pendingDisbursement.amount), utr: item.pendingDisbursement.utr, submittedBy: item.pendingDisbursement.submittedBy, ...(item.pendingDisbursement.submittedAt ? { submittedAt: item.pendingDisbursement.submittedAt } : {}), ...(item.pendingDisbursement.disbursementDate ? { disbursementDate: item.pendingDisbursement.disbursementDate } : {}), rejectedBy: new Types.ObjectId(user.id), rejectedAt: new Date(), reason: text(req.body?.remark, 1000) });
     item.set('pendingDisbursement', undefined);
   }
+  if (to === 'DCR_DONE') {
+    const uploadedKinds = new Set(item.pendingUploads.filter(p => keys.includes(p.key) && p.uploadedBy.toString() === user.id && p.uploadedAt && p.sha256 && p.size).map(p => p.kind));
+    if (!uploadedKinds.has('DCR_CERTIFICATE') || !uploadedKinds.has('VENDOR_INVOICE')) fail(400, 'Upload both the DCR certificate and vendor invoice before completing DCR');
+  }
   for (const key of keys) {
     const pending = item.pendingUploads.find(p => p.key === key && p.uploadedBy.toString() === user.id);
-    const expected = to === 'INSTALLATION_DONE' ? 'INSTALLATION_PHOTO' : to === 'DCR_DONE' ? 'DCR_CERTIFICATE' : '';
-    if (!pending || pending.kind !== expected || !pending.uploadedAt || !pending.sha256 || !pending.size || pending.scanStatus !== 'CLEAN' || !bucket) fail(400, 'Upload and scan every attachment before completing the stage');
+    const expected = to === 'INSTALLATION_DONE' ? ['INSTALLATION_PHOTO'] : to === 'DCR_DONE' ? ['DCR_CERTIFICATE', 'VENDOR_INVOICE'] : [];
+    if (!pending || !expected.includes(pending.kind) || !pending.uploadedAt || !pending.sha256 || !pending.size || !bucket) fail(400, 'Upload every attachment before completing the stage');
     const head = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
-    if (!head.ContentLength || head.ContentLength > 10 * 1024 * 1024 || head.ContentLength !== pending.size || head.ContentType !== pending.contentType || head.Metadata?.sha256 !== pending.sha256 || head.Metadata?.scan !== 'clean') fail(400, 'Uploaded file does not match the validated attachment');
-    item.attachments.push({ key, kind: pending.kind, ...(pending.category ? { category: pending.category } : {}), scanStatus: 'CLEAN', uploadedAt: pending.uploadedAt, uploadedBy: new Types.ObjectId(user.id) });
+    if (!head.ContentLength || head.ContentLength > 10 * 1024 * 1024 || head.ContentLength !== pending.size || head.ContentType !== pending.contentType || head.Metadata?.sha256 !== pending.sha256) fail(400, 'Uploaded file does not match the validated attachment');
+    item.attachments.push({ key, kind: pending.kind, ...(pending.category ? { category: pending.category } : {}), scanStatus: pending.scanStatus === 'CLEAN' ? 'CLEAN' : 'NOT_SCANNED', uploadedAt: pending.uploadedAt, uploadedBy: new Types.ObjectId(user.id) });
   }
   item.set('pendingUploads', item.pendingUploads.filter(p => !keys.includes(p.key)));
   const from = item.status;
   // A subsequent disbursement after subsidy must not restart installation.
   const finalStatus = to === 'DISBURSEMENT_DONE' && item.history.some(h => h.toStatus === 'SUBSIDY_DONE') ? 'SUBSIDY_DONE' : to;
   item.status = finalStatus;
-  item.history.push({ kind: 'STATUS', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, requestId: res.locals.requestId, ...(keyHash && commandHash ? { idempotencyKeyHash: keyHash, commandHash } : {}), at: new Date(), fromStatus: from, toStatus: finalStatus, remark: text(req.body?.remark, 1000), after: rejected ?? dispatchUpdate ?? (selectedBankVendor ? { selectedVendor: selectedBankVendor.name } : undefined) ?? (Object.keys(subsidyDetails).length ? { subsidyDetails } : Object.keys(stageDetails).length ? { stageDetails } : to === 'DISBURSEMENT_DONE' ? { verification: 'DISBURSEMENT_DONE' } : undefined) });
+  item.history.push({ kind: 'STATUS', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, requestId: res.locals.requestId, ...(keyHash && commandHash ? { idempotencyKeyHash: keyHash, commandHash } : {}), at: new Date(), fromStatus: from, toStatus: finalStatus, remark: text(req.body?.remark, 1000), after: rejected ?? dispatchUpdate ?? vendorHandoff ?? (selectedBankVendor ? { selectedVendor: selectedBankVendor.name } : undefined) ?? (Object.keys(subsidyDetails).length ? { subsidyDetails } : Object.keys(stageDetails).length ? { stageDetails } : to === 'DISBURSEMENT_DONE' ? { verification: 'DISBURSEMENT_DONE' } : undefined) });
   notifyTransition(item, to);
   try { await item.save(); }
   catch (error) {

@@ -7,7 +7,7 @@ import { CustomerDocumentModel } from '../models/customer-document.model.js';
 import { CustomerModel } from '../models/customer.model.js';
 import { ProcessCustomerModel } from '../models/process-customer.model.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
-import { caseVisibility,isAssigned } from '../process/access.js';
+import { caseReadVisibility,caseVisibility,isAssigned } from '../process/access.js';
 import { bankDocumentReadiness } from '../process/document-readiness.js';
 import { loanSummary,toPaise,verifiedPaise } from '../process/money.js';
 import { ProcessCaseModel } from '../process/process-case.model.js';
@@ -38,7 +38,7 @@ export function requireRole(user: Actor, ...roles: ProcessRole[]): void { if (!r
 
 
 export async function getCase(req: Request) {
-  const item = await ProcessCaseModel.findOne({ _id: id(req.params.id), ...caseVisibility(actor(req).role, actor(req).id) });
+  const item = await ProcessCaseModel.findOne({ _id: id(req.params.id), ...(req.method === 'GET' ? caseReadVisibility(actor(req).role, actor(req).id) : caseVisibility(actor(req).role, actor(req).id)) });
   if (!item) return fail(404, 'Case not found');
   return item;
 }
@@ -53,7 +53,7 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
   for (const attachment of result.attachments) delete (attachment as { key?: string }).key;
   const canViewBank = ['MD', 'PC', 'AH', 'BH', 'BE'].includes(user.role);
   const canViewAdmin = ['MD', 'PC', 'AH', 'AE'].includes(user.role);
-  if (!canViewBank) delete (result as { bankProgress?: unknown }).bankProgress;
+  if (!canViewBank && user.role !== 'VDR') delete (result as { bankProgress?: unknown }).bankProgress;
   result.followUps = result.followUps.filter(followUp => followUp.kind === 'BANK' ? canViewBank : canViewAdmin) as typeof result.followUps;
   result.history = result.history.filter(entry => entry.kind !== 'BANK_PROGRESS' || canViewBank).filter(entry => entry.kind !== 'FOLLOW_UP' || ((entry.after as { kind?: string } | undefined)?.kind === 'BANK' ? canViewBank : canViewAdmin)) as typeof result.history;
   for (const entry of result.history) {
@@ -61,7 +61,7 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
     delete (entry as { commandHash?: string }).commandHash;
   }
   if (!['MD', 'PC', 'AH', 'AE'].includes(user.role)) delete (result as { adminReview?: unknown }).adminReview;
-  if (!['MD', 'PC', 'AH', 'BH', 'BE'].includes(user.role)) {
+  if (!['MD', 'PC', 'AH', 'BH', 'BE', 'VDR'].includes(user.role)) {
     delete (result as { loanAmount?: unknown }).loanAmount;
     delete (result as { loanAmountPaise?: unknown }).loanAmountPaise;
     delete (result as { utrKeys?: unknown }).utrKeys;
@@ -76,7 +76,11 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
     const paid = verifiedPaise(item.disbursements);
     const pending = item.pendingDisbursement?.amountPaise ?? (item.pendingDisbursement?.amount ? toPaise(item.pendingDisbursement.amount) : 0);
     (result as typeof result & { financialSummary?: ReturnType<typeof loanSummary> }).financialSummary = loanSummary(sanctioned, paid, pending);
-    if (!item.subsidy?.status) {
+    if (user.role === 'VDR') {
+      delete (result as { utrKeys?: unknown }).utrKeys;
+      delete (result as { subsidy?: unknown }).subsidy;
+      for (const entry of result.history) if (['SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(entry.toStatus ?? '')) { delete entry.before; delete entry.after; }
+    } else if (!item.subsidy?.status) {
       const completed = item.status === 'SUBSIDY_DONE' || item.history.some(entry => entry.toStatus === 'SUBSIDY_DONE');
       const status: 'DONE' | 'IN_PROCESS' | 'SENT' | undefined = completed ? 'DONE' : item.status === 'SUBSIDY_IN_PROCESS' ? 'IN_PROCESS' : item.status === 'SENT_FOR_SUBSIDY' ? 'SENT' : undefined;
       if (status) (result as typeof result & { subsidy?: { status: string } }).subsidy = { ...(result.subsidy ?? {}), status };
@@ -162,7 +166,7 @@ export async function availableCaseActions(item: Awaited<ReturnType<typeof getCa
 }
 
 export async function getCustomerCase(req: Request) {
-  const item = await ProcessCaseModel.findOne({ customer: id(req.params.customerId), ...caseVisibility(actor(req).role, actor(req).id) });
+  const item = await ProcessCaseModel.findOne({ customer: id(req.params.customerId), ...(req.method === 'GET' ? caseReadVisibility(actor(req).role, actor(req).id) : caseVisibility(actor(req).role, actor(req).id)) });
   if (!item) return fail(404, 'Case not found');
   return item;
 }
@@ -192,6 +196,6 @@ export const s3 = new S3Client(process.env.AWS_REGION ? { region: process.env.AW
 
 /** The review is valid only for the current uploaded approval PDF. */
 export function bankApprovalVerified(item: Awaited<ReturnType<typeof getCase>>): boolean {
-  const doc = item.documents.find(d => d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && d.scanStatus === 'CLEAN' && d.key);
+  const doc = item.documents.find(d => d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && ['CLEAN', 'NOT_SCANNED'].includes(d.scanStatus ?? '') && d.key);
   return !!doc && item.bankApprovalReview?.decision === 'VERIFIED' && item.bankApprovalReview.document?.toString() === doc._id.toString() && !!item.bankApprovalReview.reviewedBy;
 }

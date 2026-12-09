@@ -7,7 +7,7 @@ export const getApiSettings: RequestHandler = async (_req, res) => { res.json(aw
 export const putApiSettingsBykey: RequestHandler = async (req, res) => {
   requireRole(actor(req), 'MD'); const key = text(req.params.key, 80);
   if (!/^[a-z][a-z0-9_-]*$/.test(key) || !Array.isArray(req.body?.values) || req.body.values.length > 100 || req.body.values.some((v: unknown) => typeof v !== 'string' || !v.trim() || v.length > 120)) fail(400, 'Invalid setting');
-  if (key === 'min_installation_photos' && (req.body.values.length !== 1 || !/^(?:[2-9]\d|100)$/.test(req.body.values[0].trim()))) fail(400, 'Photo minimum must be one whole number from 20 to 100');
+  if (key === 'min_installation_photos' && (req.body.values.length !== 1 || !/^(?:[1-9]\d?|100)$/.test(req.body.values[0].trim()))) fail(400, 'Photo minimum must be one whole number from 1 to 100');
   const setting = await ProcessSettingModel.findOneAndUpdate({ key }, { $set: { values: req.body.values.map((v: string) => v.trim()), updatedBy: actor(req).id } }, { upsert: true, new: true, runValidators: true });
   res.json(setting);
 };
