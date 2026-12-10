@@ -10,7 +10,7 @@ import { DOCUMENT_TYPES,googleDriveLink } from '../services/workbook.js';
 import { Actor,actor,bucket,fail,getCase,id,requireRole,s3,text } from './api.shared.js';
 
 export const getApiCasesByidDocuments: RequestHandler = async (req, res) => {
-  requireRole(actor(req), 'MD', 'PC', 'AH', 'AE', 'BH', 'BE');
+  requireRole(actor(req), 'MD', 'PC', 'AH', 'AE', 'BH', 'BE', 'DISCOM');
   const item = await getCase(req);
   const management = item.customerSource === 'MANAGEMENT' ? await CustomerDocumentModel.find({ customer: item.customer }).select('documentType fileName mimeType verificationStatus uploadedAt').lean() : [];
   const decisions = new Map((item.adminReview?.documentReviews ?? []).map(review => [review.document.toString(), review.decision]));
@@ -18,7 +18,7 @@ export const getApiCasesByidDocuments: RequestHandler = async (req, res) => {
 };
 
 export const getApiCasesByidDocumentsBydocumentId: RequestHandler = async (req, res) => {
-  requireRole(actor(req), 'MD', 'PC', 'AH', 'AE', 'BH', 'BE');
+  requireRole(actor(req), 'MD', 'PC', 'AH', 'AE', 'BH', 'BE', 'DISCOM');
   const item = await getCase(req);
   const documentId = id(req.params.documentId);
   const own = item.documents.find(d => d._id.toString() === documentId);
@@ -58,21 +58,21 @@ export const putApiCasesByidDocumentsBytypeContent: RequestHandler = async (req,
 export const getApiCasesByidUploadsPending: RequestHandler = async (req, res) => {
   const user = actor(req); requireRole(user, 'OE', 'OH', 'VDR', 'MD', 'PC');
   const item = await getCase(req);
-  res.json(item.pendingUploads.filter(upload => upload.uploadedBy.toString() === user.id && !!upload.uploadedAt && !!upload.sha256 && (user.role === 'MD' || user.role === 'PC' || ['OE', 'OH'].includes(user.role) && upload.kind === 'INSTALLATION_PHOTO' || user.role === 'VDR' && ['DCR_CERTIFICATE', 'VENDOR_INVOICE'].includes(upload.kind))).map(upload => ({ uploadId: upload._id, key: upload.key, kind: upload.kind, category: upload.category, contentType: upload.contentType, uploadedAt: upload.uploadedAt })));
+  res.json(item.pendingUploads.filter(upload => upload.uploadedBy.toString() === user.id && !!upload.uploadedAt && !!upload.sha256 && (user.role === 'MD' || user.role === 'PC' || ['OE', 'OH'].includes(user.role) && upload.kind === 'INSTALLATION_PHOTO' || user.role === 'VDR' && ['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].includes(upload.kind))).map(upload => ({ uploadId: upload._id, key: upload.key, kind: upload.kind, category: upload.category, contentType: upload.contentType, uploadedAt: upload.uploadedAt })));
 };
 
 export const postApiCasesByidUploads: RequestHandler = async (req, res) => {
   const user = actor(req), item = await getCase(req), kind = text(req.body?.kind, 40), contentType = text(req.body?.contentType, 100);
   if (!bucket || !process.env.AWS_REGION) fail(503, 'File storage is not configured');
-  if (!['image/jpeg', 'image/png', 'image/webp', ...(['DCR_CERTIFICATE', 'VENDOR_INVOICE'].includes(kind) ? ['application/pdf'] : [])].includes(contentType)) fail(400, 'Unsupported file type');
+  if (!['image/jpeg', 'image/png', 'image/webp', ...(['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].includes(kind) ? ['application/pdf'] : [])].includes(contentType)) fail(400, 'Unsupported file type');
   if (kind === 'INSTALLATION_PHOTO') { requireRole(user, 'OE', 'OH', 'MD', 'PC'); if (!['MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS'].includes(item.status)) fail(400, 'Upload is unavailable at this stage'); }
-  else if (['DCR_CERTIFICATE', 'VENDOR_INVOICE'].includes(kind)) { requireRole(user, 'VDR', 'MD', 'PC'); if (item.status !== 'INSTALLATION_DONE') fail(400, 'Upload is unavailable at this stage'); }
+  else if (['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].includes(kind)) { requireRole(user, 'VDR', 'MD', 'PC'); if (item.status !== 'INSTALLATION_DONE') fail(400, 'Upload is unavailable at this stage'); }
   else fail(400, 'Invalid document type');
   const category = kind === 'INSTALLATION_PHOTO' ? text(req.body?.category, 30) || 'OTHER' : undefined;
   if (category && !installationCategories.includes(category as typeof installationCategories[number])) fail(400, 'Invalid installation photo category');
   if (item.pendingUploads.length >= 200) fail(400, 'Too many pending uploads');
   const key = `process-hub/${item.id}/${randomUUID()}`;
-  item.pendingUploads.push({ key, kind: kind as 'INSTALLATION_PHOTO' | 'DCR_CERTIFICATE' | 'VENDOR_INVOICE', ...(category ? { category: category as typeof installationCategories[number] } : {}), contentType, uploadedBy: new Types.ObjectId(user.id), createdAt: new Date() });
+  item.pendingUploads.push({ key, kind: kind as 'INSTALLATION_PHOTO' | 'DCR_CERTIFICATE' | 'VENDOR_INVOICE' | 'METER_PAYMENT_RECEIPT', ...(category ? { category: category as typeof installationCategories[number] } : {}), contentType, uploadedBy: new Types.ObjectId(user.id), createdAt: new Date() });
   await item.save();
   const pending = item.pendingUploads.find(p => p.key === key)!;
   res.json({ key, uploadId: pending._id.toString(), contentType });
@@ -104,7 +104,7 @@ export const putApiCasesByidUploadsByuploadIdContent: RequestHandler = async (re
     if (pending.sha256 === sha256 && pending.size === req.body.length) return res.status(204).end();
     fail(409, 'Upload is already complete with different content');
   }
-  if (pending.kind === 'INSTALLATION_PHOTO' && !['MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS'].includes(item.status) || ['DCR_CERTIFICATE', 'VENDOR_INVOICE'].includes(pending.kind) && item.status !== 'INSTALLATION_DONE') fail(400, 'Upload is unavailable at this stage');
+  if (pending.kind === 'INSTALLATION_PHOTO' && !['MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS'].includes(item.status) || ['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].includes(pending.kind) && item.status !== 'INSTALLATION_DONE') fail(400, 'Upload is unavailable at this stage');
   try {
     await s3.send(new PutObjectCommand({ Bucket: bucket, Key: pending.key, Body: req.body, ContentType: pending.contentType, Metadata: { sha256 }, IfNoneMatch: '*' }));
   } catch (error) {

@@ -29,18 +29,17 @@ try {
   async function login(email) { const r = await request('/api/auth/login', null, { email, password: 'password-test-123' }); assert.equal(r.status, 200); return r.data.token; }
   const ah = await login('ah@example.test'), ae = await login('ae@example.test'), bh = await login('bh@example.test'), be = await login('be@example.test'), other = await login('other@example.test');
   const root = `/api/cases/${item.id}`;
-  assert.equal((await request(`${root}/transition`, ae, { status: 'SENT_FOR_SUBSIDY' })).status, 400);
   assert.equal((await request(`${root}/transition`, ah, { status: 'SENT_FOR_SUBSIDY', subsidyDetails: { expectedAmount: '10.999' } })).status, 400);
-  const sent = await request(`${root}/transition`, ah, { status: 'SENT_FOR_SUBSIDY', subsidyDetails: { applicationReference: 'APP-1', submittedDate: '2026-12-01', expectedAmount: '45.50' } });
+  const sent = await request(`${root}/transition`, ae, { status: 'SENT_FOR_SUBSIDY', subsidyDetails: { applicationReference: 'APP-1', submittedDate: '2026-12-01', expectedAmount: '45.50' } });
   assert.equal(sent.status, 200); assert.equal(sent.data.subsidy.expectedAmountPaise, 4550);
-  assert.equal((await request(root, bh)).status, 404);
-  const adminOnly = await request(root, ae); assert.equal(adminOnly.status, 200); assert.equal(adminOnly.data.subsidy, undefined);
-  assert.equal(adminOnly.data.history.find(entry => entry.toStatus === 'SENT_FOR_SUBSIDY').after, undefined);
+  assert.equal((await request(root, bh)).status, 200);
+  const adminOnly = await request(root, ae); assert.equal(adminOnly.status, 200); assert.equal(adminOnly.data.subsidy.expectedAmountPaise, 4550); assert.equal(adminOnly.data.financialSummary, undefined); assert.equal(adminOnly.data.loanAmount, undefined);
+  assert.equal(adminOnly.data.history.find(entry => entry.toStatus === 'SENT_FOR_SUBSIDY').after.subsidyDetails.applicationReference, 'APP-1');
   assert.equal((await request(`${root}/documents/SUBSIDY_PROOF/link`, ah, { url: 'https://drive.google.com/open?id=subsidy' }, 'PUT')).status, 200);
-  assert.equal((await request(`${root}/transition`, ah, { status: 'SUBSIDY_IN_PROCESS' })).status, 200);
+  assert.equal((await request(`${root}/transition`, ae, { status: 'SUBSIDY_IN_PROCESS' })).status, 200);
   assert.equal((await request(`${root}/transition`, ah, { status: 'SUBSIDY_DONE', subsidyDetails: { completionDate: '2026-11-30' } })).status, 400);
-  const done = await request(`${root}/transition`, ah, { status: 'SUBSIDY_DONE', subsidyDetails: { completionDate: '2026-12-03', actualAmount: '40.25' } });
-  assert.equal(done.status, 200); assert.equal(done.data.subsidy.actualAmountPaise, 4025); assert.equal(done.data.financialSummary.remainingPaise, 6000);
+  const done = await request(`${root}/transition`, ae, { status: 'SUBSIDY_DONE', subsidyDetails: { completionDate: '2026-12-03', actualAmount: '40.25' } });
+  assert.equal(done.status, 200); assert.equal(done.data.subsidy.actualAmountPaise, 4025); assert.equal(done.data.financialSummary, undefined); assert.equal((await request(root, ah)).data.financialSummary.remainingPaise, 6000);
   const notifications = await request('/api/notifications', bh);
   assert.ok(notifications.data.items.some(n => n.caseId === item.id && n.message.includes('subsidy done')));
   assert.equal((await request(root, other)).status, 404);

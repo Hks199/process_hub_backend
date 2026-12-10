@@ -157,7 +157,7 @@ export const transitionCase: RequestHandler = async (req, res) => {
   }
   for (const key of keys) {
     const pending = item.pendingUploads.find(p => p.key === key && p.uploadedBy.toString() === user.id);
-    const expected = to === 'INSTALLATION_DONE' ? ['INSTALLATION_PHOTO'] : to === 'DCR_DONE' ? ['DCR_CERTIFICATE', 'VENDOR_INVOICE'] : [];
+    const expected = to === 'INSTALLATION_DONE' ? ['INSTALLATION_PHOTO'] : to === 'DCR_DONE' ? ['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'] : [];
     if (!pending || !expected.includes(pending.kind) || !pending.uploadedAt || !pending.sha256 || !pending.size || !bucket) fail(400, 'Upload every attachment before completing the stage');
     const head = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
     if (!head.ContentLength || head.ContentLength > 10 * 1024 * 1024 || head.ContentLength !== pending.size || head.ContentType !== pending.contentType || head.Metadata?.sha256 !== pending.sha256) fail(400, 'Uploaded file does not match the validated attachment');

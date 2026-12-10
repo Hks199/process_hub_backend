@@ -10,6 +10,8 @@ process.env.PROCESS_S3_BUCKET = 'fake-test-bucket'; process.env.AWS_REGION = 'us
 const { connectDatabase, disconnectDatabase } = await import('../dist/database/connection.js');
 const { ProcessUserModel } = await import('../dist/process/process-user.model.js');
 const { ProcessCaseModel } = await import('../dist/process/process-case.model.js');
+const { CustomerModel } = await import('../dist/models/customer.model.js');
+const { ProcessCustomerModel } = await import('../dist/models/process-customer.model.js');
 const { app } = await import('../dist/app.js');
 await connectDatabase(); let server;
 try {
@@ -42,5 +44,23 @@ try {
  r=await req(`/api/cases/page?vendor=${users.old.id}`,ae);assert.equal(r.data.items.length,0);
  r=await req('/api/cases/page?vendor=invalid',ah);assert.equal(r.status,400);
  r=await req(`/api/cases/page?vendor=${users.v1.id}&to=2000-01-01`,ah);assert.equal(r.data.items.length,0);
+ await CustomerModel.create([{_id:a.customer,customerName:'A',state:' Gujarat '},{_id:b.customer,customerName:'B',state:'GUJARAT'},{_id:c.customer,customerName:'C',state:'Maharashtra'}]);
+ const localCustomer=await ProcessCustomerModel.create({customerName:'Local',mobileNumber:'123',customerCode:'LOCAL',importKey:'local',createdBy:users.ah._id,state:'Gujarat'});
+ const localCase=await make({customer:localCustomer._id,customerSource:'PROCESS',assignedAE:users.ae._id,assignedVendor:users.v1._id});
+ const hiddenCustomer=await ProcessCustomerModel.create({customerName:'Hidden',mobileNumber:'456',customerCode:'HIDDEN',importKey:'hidden',createdBy:users.ah._id,state:'Gujarat'});
+ await make({customer:hiddenCustomer._id,customerSource:'PROCESS',assignedAE:users.other._id,assignedVendor:users.v2._id});
+ const privateCustomer=await ProcessCustomerModel.create({customerName:'Private',mobileNumber:'789',customerCode:'PRIVATE',importKey:'private',createdBy:users.ah._id,state:'Rajasthan'});
+ await make({customer:privateCustomer._id,customerSource:'PROCESS',assignedAE:users.other._id,assignedVendor:users.v2._id});
+ r=await req('/api/cases/states',ah);assert.equal(r.status,200);assert.deepEqual(new Set(r.data.map(x=>x.toLowerCase())),new Set(['gujarat','maharashtra','rajasthan']));
+ r=await req('/api/cases/states',ae);assert.deepEqual(new Set(r.data.map(x=>x.toLowerCase())),new Set(['gujarat','maharashtra']));
+ r=await req('/api/cases/states',v1);assert.deepEqual(r.data.map(x=>x.toLowerCase()),['gujarat']);
+ let statePath=`/api/cases/page?limit=1&state=gujarat&vendor=${users.v1.id}`, stateIds=[];
+ do {r=await req(statePath,ae);assert.equal(r.status,200);stateIds.push(...r.data.items.map(x=>x._id));statePath=r.data.nextCursor?`/api/cases/page?limit=1&state=gujarat&vendor=${users.v1.id}&cursor=${encodeURIComponent(r.data.nextCursor)}`:null;} while(statePath);
+ assert.deepEqual(new Set(stateIds),new Set([a.id,b.id,localCase.id]));
+ r=await req('/api/cases/page?state=Gujarat',v1);assert.deepEqual(new Set(r.data.items.map(x=>x._id)),new Set([b.id,localCase.id]));
+ r=await req('/api/cases/page?state=Maharashtra',ae);assert.deepEqual(r.data.items.map(x=>x._id),[c.id]);
+ r=await req('/api/cases/page?state=.%2A',ah);assert.equal(r.data.items.length,0);
+ r=await req('/api/cases/page?state=',ah);assert.equal(r.status,400);
+ r=await req('/api/cases/page?state=Gujarat&to=2000-01-01',ah);assert.equal(r.data.items.length,0);
  console.log('Vendor filtering, assignment precedence, pagination, dates, and access scopes passed');
 } finally {if(server)await new Promise(resolve=>server.close(resolve));await disconnectDatabase();}

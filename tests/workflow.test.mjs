@@ -43,6 +43,8 @@ test('loan summary distinguishes pending and verified disbursements', () => {
 test('current departments reflect stage and outstanding loan', () => {
   assert.deepEqual(currentDepartments('BANK_LOAN', true), ['ADMIN', 'BANK']);
   assert.deepEqual(currentDepartments('BANK_LOAN_DONE', true), ['BANK']);
+  assert.deepEqual(currentResponsibleRoles('GENERATION_METER_ON', false), ['AH', 'AE']);
+  assert.deepEqual(currentResponsibleRoles('SUBSIDY_IN_PROCESS', false), ['AH', 'AE']);
   assert.deepEqual(currentResponsibleRoles('SUBSIDY_DONE', true), ['BH', 'BE']);
   assert.deepEqual(currentDepartments('SUBSIDY_DONE', false), []);
 });

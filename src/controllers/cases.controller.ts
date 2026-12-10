@@ -29,6 +29,19 @@ export const getApiCasesPage: RequestHandler = async (req, res) => {
     const vendor = new Types.ObjectId(id(req.query.vendor));
     filter.$and = [{ $or: [{ assignedVendor: vendor }, { assignedVendor: null, selectedVendor: vendor }] }];
   }
+  if (req.query.state !== undefined) {
+    if (typeof req.query.state !== 'string' || !req.query.state.trim() || req.query.state.trim().length > 120) fail(400, 'Invalid customer state');
+    const escaped = req.query.state.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const state = new RegExp(`^\\s*${escaped}\\s*$`, 'i');
+    const [management, process] = await Promise.all([
+      CustomerModel.find({ state }).select('_id').lean(),
+      ProcessCustomerModel.find({ state }).select('_id').lean()
+    ]);
+    filter.$and = [...((filter.$and as Record<string, unknown>[] | undefined) ?? []), { $or: [
+      { customerSource: { $ne: 'PROCESS' }, customer: { $in: management.map(item => item._id) } },
+      { customerSource: 'PROCESS', customer: { $in: process.map(item => item._id) } }
+    ] }];
+  }
   const from = req.query.from === undefined ? undefined : dateOnly(req.query.from);
   const to = req.query.to === undefined ? undefined : dateOnly(req.query.to);
   if (from && to && from > to) fail(400, 'From date must not be after to date');
@@ -41,6 +54,21 @@ export const getApiCasesPage: RequestHandler = async (req, res) => {
   const last = items[items.length - 1];
   const nextCursor = hasMore && last?.updatedAt ? encodeCaseCursor(last.updatedAt, last._id) : null;
   res.json({ items, nextCursor, visibleStages: visibleCaseStages(actor(req).role, actor(req).id) });
+};
+
+export const getCaseStates: RequestHandler = async (req, res) => {
+  const user = actor(req);
+  const references = await ProcessCaseModel.find(caseReadVisibility(user.role, user.id)).select('customer customerSource').lean();
+  const managementIds = references.filter(item => item.customerSource !== 'PROCESS').map(item => item.customer);
+  const processIds = references.filter(item => item.customerSource === 'PROCESS').map(item => item.customer);
+  const [management, process] = await Promise.all([
+    CustomerModel.distinct('state', { _id: { $in: managementIds } }),
+    ProcessCustomerModel.distinct('state', { _id: { $in: processIds } })
+  ]);
+  const values = [...management, ...process].filter((state): state is string => typeof state === 'string').map(state => state.trim()).filter(Boolean).sort((a, b) => a.localeCompare(b));
+  const unique = new Map<string, string>();
+  for (const state of values) if (!unique.has(state.toLocaleLowerCase())) unique.set(state.toLocaleLowerCase(), state);
+  res.json([...unique.values()]);
 };
 
 export const getCaseVendors: RequestHandler = async (req, res) => {

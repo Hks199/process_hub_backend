@@ -34,9 +34,9 @@ const rules: Rule[] = [
   { from: ['GENERATION_METER_SENT_TO_OH'], to: 'GENERATION_METER_INSTALLED', roles: ['OH'] },
   { from: ['GENERATION_METER_INSTALLED'], to: 'INSPECTION_DONE', roles: ['DISCOM'] },
   { from: ['INSPECTION_DONE'], to: 'GENERATION_METER_ON', roles: ['DISCOM'] },
-  { from: ['GENERATION_METER_ON'], to: 'SENT_FOR_SUBSIDY', roles: ['AH'] },
-  { from: ['SENT_FOR_SUBSIDY'], to: 'SUBSIDY_IN_PROCESS', roles: ['AH'] },
-  { from: ['SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS'], to: 'SUBSIDY_DONE', roles: ['AH'] }
+  { from: ['GENERATION_METER_ON'], to: 'SENT_FOR_SUBSIDY', roles: ['AH', 'AE'] },
+  { from: ['SENT_FOR_SUBSIDY'], to: 'SUBSIDY_IN_PROCESS', roles: ['AH', 'AE'] },
+  { from: ['SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS'], to: 'SUBSIDY_DONE', roles: ['AH', 'AE'] }
 ];
 
 export interface TransitionInput {

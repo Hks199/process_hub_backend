@@ -4,7 +4,7 @@ import { managementDatabase } from '../database/connection.js';
 // Management owns this collection. Process Hub only reads these fields.
 const schema = new Schema({
   customerName: String, customerCode: String, mobileNumber: String, alternateNumber: String,
-  siteAddress: String, district: String, requiredCapacityKW: Number, panelBrand: String, panelTechnology: String,
+  siteAddress: String, district: String, state: String, requiredCapacityKW: Number, panelBrand: String, panelTechnology: String,
   systemType: String, phase: String, category: String, paymentMode: String
 }, { strict: false, autoIndex: false, autoCreate: false });
 

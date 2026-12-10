@@ -68,9 +68,9 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
     delete (result as { pendingDisbursement?: unknown }).pendingDisbursement;
     delete (result as { disbursements?: unknown }).disbursements;
     delete (result as { rejectedDisbursements?: unknown }).rejectedDisbursements;
-    delete (result as { subsidy?: unknown }).subsidy;
+    if (user.role !== 'AE') delete (result as { subsidy?: unknown }).subsidy;
     for (const entry of result.history) if (entry.fromStatus === 'DISBURSEMENT_SUBMITTED') { delete entry.before; delete entry.after; }
-    for (const entry of result.history) if (['SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(entry.toStatus ?? '')) { delete entry.before; delete entry.after; }
+    if (user.role !== 'AE') for (const entry of result.history) if (['SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(entry.toStatus ?? '')) { delete entry.before; delete entry.after; }
   } else {
     const sanctioned = item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0);
     const paid = verifiedPaise(item.disbursements);
@@ -126,7 +126,7 @@ export function notifyTransition(item: Awaited<ReturnType<typeof getCase>>, stat
     MATERIAL_NOT_AVAILABLE: 'OH', MATERIAL_DISPATCHED: 'OH', INSTALLATION_HOLD: 'OH', INSTALLATION_IN_PROCESS: 'OH', INSTALLATION_DONE: 'OH', DCR_DONE: 'DISCOM',
     GENERATION_METER_SENT_TO_OH: 'OH', GENERATION_METER_INSTALLED: 'DISCOM', GENERATION_METER_ON: 'AH', SUBSIDY_DONE: 'BH'
   };
-  const targetUser = status === 'DISBURSEMENT_REJECTED' ? item.assignedBE : status === 'NAME_MODIFICATION_DONE' ? item.assignedAE :
+  const targetUser = status === 'DISBURSEMENT_REJECTED' ? item.assignedBE : ['NAME_MODIFICATION_DONE', 'GENERATION_METER_ON'].includes(status) ? item.assignedAE :
     status === 'SEND_TO_VENDOR' || status === 'INSTALLATION_DONE' ? item.assignedVendor : undefined;
   if (status === 'SUBSIDY_DONE' && (item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0)) <= verifiedPaise(item.disbursements)) delete roleTargets.SUBSIDY_DONE;
   if (status === 'DISBURSEMENT_DONE' && item.status === 'SUBSIDY_DONE') delete roleTargets.DISBURSEMENT_DONE;
