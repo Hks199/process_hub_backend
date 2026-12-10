@@ -2,6 +2,8 @@ import express from 'express';
 import * as handlers from '../controllers/documents.controller.js';
 
 const router = express.Router();
+router.post('/api/cases/:id/ppa', handlers.postApiCasesByidPpa);
+router.post('/api/cases/:id/cspdcl-application', handlers.postApiCasesByidCspdclApplication);
 router.get('/api/cases/:id/documents', handlers.getApiCasesByidDocuments);
 router.get('/api/cases/:id/documents/:documentId', handlers.getApiCasesByidDocumentsBydocumentId);
 router.put('/api/cases/:id/documents/:type/link', handlers.putApiCasesByidDocumentsBytypeLink);

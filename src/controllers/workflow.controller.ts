@@ -1,4 +1,7 @@
 import { HeadObjectCommand } from '@aws-sdk/client-s3';
+import { CustomerModel } from '../models/customer.model.js';
+import { ProcessCustomerModel } from '../models/process-customer.model.js';
+import { isChhattisgarh } from '../process/ppa.js';
 import type { RequestHandler } from 'express';
 import { Types } from 'mongoose';
 import { createHash } from 'node:crypto';
@@ -170,6 +173,14 @@ export const transitionCase: RequestHandler = async (req, res) => {
   item.status = finalStatus;
   item.history.push({ kind: 'STATUS', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, requestId: res.locals.requestId, ...(keyHash && commandHash ? { idempotencyKeyHash: keyHash, commandHash } : {}), at: new Date(), fromStatus: from, toStatus: finalStatus, remark: text(req.body?.remark, 1000), after: rejected ?? dispatchUpdate ?? vendorHandoff ?? (selectedBankVendor ? { selectedVendor: selectedBankVendor.name } : undefined) ?? (Object.keys(subsidyDetails).length ? { subsidyDetails } : Object.keys(stageDetails).length ? { stageDetails } : to === 'DISBURSEMENT_DONE' ? { verification: 'DISBURSEMENT_DONE' } : undefined) });
   notifyTransition(item, to);
+  if (to === 'DCR_DONE') {
+    const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).select('state').lean() : await CustomerModel.findById(item.customer).select('state').lean();
+    if (isChhattisgarh(customer?.state)) {
+      item.notifications.push({ targetRole: 'PC', message: 'DCR complete: create the Chhattisgarh PPA', createdAt: new Date(), readBy: [] });
+      item.notifications.push({ targetRole: 'PC', message: 'DCR complete: create the CSPDCL application', createdAt: new Date(), readBy: [] });
+      if (item.notifications.length > 300) item.set('notifications', item.notifications.slice(-300));
+    }
+  }
   try { await item.save(); }
   catch (error) {
     if (keyHash && (error as Error).name === 'VersionError') {

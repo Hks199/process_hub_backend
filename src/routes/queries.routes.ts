@@ -1,0 +1,11 @@
+import express from 'express';
+import * as handlers from '../controllers/queries.controller.js';
+const router=express.Router();
+router.get('/api/queries/customers',handlers.getCustomers);
+router.get('/api/queries/recipients',handlers.getRecipients);
+router.get('/api/queries',handlers.listQueries);
+router.post('/api/queries',handlers.createQuery);
+router.get('/api/queries/:queryId',handlers.getQuery);
+router.post('/api/queries/:queryId/replies',handlers.replyQuery);
+router.post('/api/queries/:queryId/read',handlers.readQuery);
+export default router;

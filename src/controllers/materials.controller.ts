@@ -1,7 +1,7 @@
 import type { RequestHandler } from 'express';
 import { Types } from 'mongoose';
 import { MasterDataModel } from '../models/master-data.model.js';
-import { ProcessSettingModel } from '../process/process-setting.model.js';
+import { migrateLegacyMaterialSettings } from '../services/material-master-migration.js';
 import { actor,caseResponse,fail,getCase,notifyCase,requireRole,text } from './api.shared.js';
 
 export const putApiCasesByidMaterials: RequestHandler = async (req, res) => {
@@ -22,10 +22,10 @@ export const putApiCasesByidMaterials: RequestHandler = async (req, res) => {
     return { name: text(entry.name, 120), quantity: typeof entry.quantity === 'number' ? entry.quantity : Number.NaN, unit: text(entry.unit, 30), specification: text(entry.specification, 300), brand: text(entry.brand, 120), remarks: text(entry.remarks, 500) };
   });
   if (materials.some((m: { name: string; quantity: number }) => !m.name || !Number.isFinite(m.quantity) || m.quantity <= 0)) fail(400, 'Valid material names and quantities are required');
-  const lists = await ProcessSettingModel.find({ key: { $in: ['material_names', 'material_units'] } }).lean();
+  await migrateLegacyMaterialSettings();
   const masters = await MasterDataModel.find({ category: { $in: ['MATERIAL_NAME', 'MATERIAL_UNIT'] } }).select('category label isActive').lean();
-  const names = [...(lists.find(list => list.key === 'material_names')?.values ?? []), ...masters.filter(m => m.category === 'MATERIAL_NAME' && m.isActive).map(m => m.label)];
-  const units = [...(lists.find(list => list.key === 'material_units')?.values ?? []), ...masters.filter(m => m.category === 'MATERIAL_UNIT' && m.isActive).map(m => m.label)];
+  const names = masters.filter(m => m.category === 'MATERIAL_NAME' && m.isActive).map(m => m.label);
+  const units = masters.filter(m => m.category === 'MATERIAL_UNIT' && m.isActive).map(m => m.label);
   const restrictNames = names.length > 0 || masters.some(m => m.category === 'MATERIAL_NAME');
   const restrictUnits = units.length > 0 || masters.some(m => m.category === 'MATERIAL_UNIT');
   if (materials.some((m: { name: string; unit: string }) => (restrictNames && !names.includes(m.name) && !item.materials.some(old => old.name === m.name)) || (restrictUnits && !units.includes(m.unit) && !item.materials.some(old => old.unit === m.unit)))) fail(400, 'Material name or unit is not in the configured list');

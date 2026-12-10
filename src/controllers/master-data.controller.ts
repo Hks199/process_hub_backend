@@ -1,6 +1,7 @@
 import type { RequestHandler } from 'express';
 import { Types } from 'mongoose';
 import { MASTER_CATEGORIES,MasterDataModel } from '../models/master-data.model.js';
+import { migrateLegacyMaterialSettings } from '../services/material-master-migration.js';
 import { actor,fail,id,requireRole } from './api.shared.js';
 
 export const getApiMasterDataCategories: RequestHandler = (_req, res) => { res.json(MASTER_CATEGORIES); };
@@ -10,6 +11,7 @@ export const getApiMasterData: RequestHandler = async (req, res) => {
   if (includeInactive) requireRole(actor(req), 'MD', 'PC');
   const category = req.query.category;
   if (category !== undefined && (typeof category !== 'string' || !MASTER_CATEGORIES.includes(category as typeof MASTER_CATEGORIES[number]))) fail(400, 'Invalid master category');
+  await migrateLegacyMaterialSettings();
   const filter = { ...(category ? { category } : {}), ...(includeInactive ? {} : { isActive: true }) };
   res.json(await MasterDataModel.find(filter).select('-history').sort({ category: 1, sortOrder: 1, label: 1 }).limit(1000).lean());
 };

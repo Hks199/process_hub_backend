@@ -5,6 +5,11 @@ import { Types } from 'mongoose';
 import { createHash,randomUUID } from 'node:crypto';
 import { logger } from '../config/logger.js';
 import { CustomerDocumentModel } from '../models/customer-document.model.js';
+import { CustomerModel } from '../models/customer.model.js';
+import { ProcessCustomerModel } from '../models/process-customer.model.js';
+import { isChhattisgarh, renderPpa } from '../process/ppa.js';
+import { renderCspdcl } from '../process/cspdcl.js';
+import { dateOnly,notifyCase } from './api.shared.js';
 import { matchesFileSignature } from '../process/file-signature.js';
 import { DOCUMENT_TYPES,googleDriveLink } from '../services/workbook.js';
 import { Actor,actor,bucket,fail,getCase,id,requireRole,s3,text } from './api.shared.js';
@@ -14,7 +19,7 @@ export const getApiCasesByidDocuments: RequestHandler = async (req, res) => {
   const item = await getCase(req);
   const management = item.customerSource === 'MANAGEMENT' ? await CustomerDocumentModel.find({ customer: item.customer }).select('documentType fileName mimeType verificationStatus uploadedAt').lean() : [];
   const decisions = new Map((item.adminReview?.documentReviews ?? []).map(review => [review.document.toString(), review.decision]));
-  res.json([...management.map(d => ({ ...d, verificationStatus: decisions.get(d._id.toString()) ?? 'PENDING' })), ...item.documents.map(d => ({ _id: d._id, documentType: d.documentType, fileName: d.fileName, mimeType: d.mimeType, verificationStatus: d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' ? (item.bankApprovalReview?.document?.toString() === d._id.toString() ? item.bankApprovalReview?.decision ?? 'PENDING' : 'PENDING') : decisions.get(d._id.toString()) ?? 'PENDING', uploadedAt: d.updatedAt, source: d.source }))]);
+  res.json([...management.map(d => ({ ...d, verificationStatus: decisions.get(d._id.toString()) ?? 'PENDING' })), ...item.documents.filter(d => !['PPA_AGREEMENT', 'CSPDCL_APPLICATION'].includes(d.documentType) || ['MD', 'PC', 'AH', 'DISCOM'].includes(actor(req).role)).map(d => ({ _id: d._id, documentType: d.documentType, fileName: d.fileName, mimeType: d.mimeType, verificationStatus: d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' ? (item.bankApprovalReview?.document?.toString() === d._id.toString() ? item.bankApprovalReview?.decision ?? 'PENDING' : 'PENDING') : decisions.get(d._id.toString()) ?? 'PENDING', uploadedAt: d.updatedAt, source: d.source }))]);
 };
 
 export const getApiCasesByidDocumentsBydocumentId: RequestHandler = async (req, res) => {
@@ -23,6 +28,7 @@ export const getApiCasesByidDocumentsBydocumentId: RequestHandler = async (req, 
   const documentId = id(req.params.documentId);
   const own = item.documents.find(d => d._id.toString() === documentId);
   if (own) {
+    if (['PPA_AGREEMENT', 'CSPDCL_APPLICATION'].includes(own.documentType)) requireRole(actor(req), 'MD', 'PC', 'AH', 'DISCOM');
     if (own.source === 'LINK') return res.json({ url: googleDriveLink(own.url) });
     if (!bucket || !own.key) return fail(503, 'File storage is not configured');
     return res.json({ url: await getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: own.key }), { expiresIn: 300 }) });
@@ -32,6 +38,62 @@ export const getApiCasesByidDocumentsBydocumentId: RequestHandler = async (req, 
   if (!document) fail(404, 'Document not found');
   if (!documentBucket || !process.env.AWS_REGION) fail(503, 'Customer document storage is not configured');
   res.json({ url: await getSignedUrl(s3, new GetObjectCommand({ Bucket: documentBucket, Key: document.s3Key }), { expiresIn: 300 }) });
+};
+
+export const postApiCasesByidPpa: RequestHandler = async (req, res) => {
+  const user = actor(req); requireRole(user, 'PC');
+  const item = await getCase(req);
+  if (item.status !== 'DCR_DONE' && !item.history.some(entry => entry.toStatus === 'DCR_DONE')) fail(400, 'PPA is available after DCR is completed');
+  const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).lean() : await CustomerModel.findById(item.customer).lean();
+  if (!customer || !isChhattisgarh(customer.state)) fail(400, 'PPA is only available for customers in Chhattisgarh');
+  const name = text(customer.customerName, 160), address = text(customer.siteAddress, 1000);
+  const capacity = customer.requiredCapacityKW;
+  const city = text(req.body?.city, 120), bpNumber = text(req.body?.bpNumber, 100), tariff = text(req.body?.tariff, 20);
+  if (tariff && !/^\d{1,8}(?:\.\d{1,2})?$/.test(tariff)) fail(400, 'Enter a valid tariff');
+  if (!name || !address || typeof capacity !== 'number' || !Number.isFinite(capacity) || capacity <= 0) fail(400, 'Customer name, address and plant capacity are required in customer details');
+  if (!city || !bpNumber || !/^[a-zA-Z0-9 /-]{1,100}$/.test(bpNumber)) fail(400, 'Enter the city and a valid BP number');
+  const agreementDate = dateOnly(req.body?.agreementDate).toISOString().slice(0, 10);
+  if (!bucket || !process.env.AWS_REGION) fail(503, 'File storage is not configured');
+  const body = Buffer.from(renderPpa({ city, agreementDate, name, address, bpNumber, capacity: `${capacity} KW`, tariff }), 'utf8');
+  const key = `process-hub/${item.id}/documents/${randomUUID()}.html`;
+  await s3.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: 'text/html; charset=utf-8', ContentDisposition: 'inline', CacheControl: 'private, no-store', IfNoneMatch: '*' }));
+  const docId = new Types.ObjectId();
+  item.documents.push({ _id: docId, documentType: 'PPA_AGREEMENT', source: 'S3', key, fileName: 'Power Purchase Agreement.html', mimeType: 'text/html', scanStatus: 'NOT_SCANNED', updatedBy: new Types.ObjectId(user.id), updatedAt: new Date() });
+  item.history.push({ kind: 'NOTE', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, at: new Date(), remark: 'Power Purchase Agreement created' });
+  notifyCase(item, 'Power Purchase Agreement created', 'DISCOM');
+  try { await item.save(); } catch (error) {
+    try { await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key })); } catch { logger.error({ event: 'ppa_cleanup_failed' }, 'Could not remove an unreferenced PPA'); }
+    throw error;
+  }
+  const url = await getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: 300 });
+  res.status(201).json({ documentId: docId, url });
+};
+
+export const postApiCasesByidCspdclApplication: RequestHandler = async (req, res) => {
+  const user = actor(req); requireRole(user, 'PC');
+  const item = await getCase(req);
+  if (item.status !== 'DCR_DONE' && !item.history.some(entry => entry.toStatus === 'DCR_DONE')) fail(400, 'Application is available after DCR is completed');
+  const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).lean() : await CustomerModel.findById(item.customer).lean();
+  if (!customer || !isChhattisgarh(customer.state)) fail(400, 'Application is only available for customers in Chhattisgarh');
+  const name = text(customer.customerName, 160), address = text(customer.siteAddress, 1000), district = text(customer.district, 120), state = text(customer.state, 120), capacity = customer.requiredCapacityKW;
+  const division = text(req.body?.division, 160), pin = text(req.body?.pin, 10), reference = text(req.body?.reference, 120), bp = text(req.body?.bpNumber, 100);
+  if (!name || !address || !district || typeof capacity !== 'number' || !Number.isFinite(capacity) || capacity <= 0) fail(400, 'Customer name, address, district and plant capacity are required in customer details');
+  if (!division || !/^\d{6}$/.test(pin) || !/^[a-zA-Z0-9 /-]{1,120}$/.test(reference) || !/^[a-zA-Z0-9 /-]{1,100}$/.test(bp)) fail(400, 'Enter the division, six-digit PIN, application reference and BP number');
+  const date = dateOnly(req.body?.applicationDate).toISOString().slice(0, 10);
+  if (!bucket || !process.env.AWS_REGION) fail(503, 'File storage is not configured');
+  const body = Buffer.from(renderCspdcl({ date, division, district, pin, state, reference, name, bp, address, capacity:`${capacity} KW` }), 'utf8');
+  const key = `process-hub/${item.id}/documents/${randomUUID()}.html`;
+  await s3.send(new PutObjectCommand({ Bucket:bucket, Key:key, Body:body, ContentType:'text/html; charset=utf-8', ContentDisposition:'inline', CacheControl:'private, no-store', IfNoneMatch:'*' }));
+  const docId = new Types.ObjectId();
+  item.documents.push({ _id:docId, documentType:'CSPDCL_APPLICATION', source:'S3', key, fileName:'Application for CSPDCL.html', mimeType:'text/html', scanStatus:'NOT_SCANNED', updatedBy:new Types.ObjectId(user.id), updatedAt:new Date() });
+  item.history.push({ kind:'NOTE', actor:new Types.ObjectId(user.id), actorName:user.name, actorRole:user.role, at:new Date(), remark:'CSPDCL application created' });
+  notifyCase(item, 'CSPDCL application created', 'DISCOM');
+  try { await item.save(); } catch (error) {
+    try { await s3.send(new DeleteObjectCommand({ Bucket:bucket, Key:key })); } catch { logger.error({ event:'cspdcl_cleanup_failed' }, 'Could not remove an unreferenced CSPDCL application'); }
+    throw error;
+  }
+  const url = await getSignedUrl(s3, new GetObjectCommand({ Bucket:bucket, Key:key }), { expiresIn:300 });
+  res.status(201).json({ documentId:docId, url });
 };
 
 export const putApiCasesByidDocumentsBytypeLink: RequestHandler = async (req, res) => {

@@ -1,6 +1,8 @@
 import type { RequestHandler } from 'express';
 import { Types } from 'mongoose';
 import { caseVisibility } from '../process/access.js';
+import { CustomerQueryModel } from '../models/customer-query.model.js';
+import { queryScope } from './queries.controller.js';
 import { ProcessCaseModel } from '../process/process-case.model.js';
 import { actor,fail,getCase,id } from './api.shared.js';
 
@@ -19,7 +21,17 @@ export const getApiNotifications: RequestHandler = async (req, res) => {
     } }
   ]).option({ maxTimeMS: 10000 });
   const result = rows[0];
-  res.json({ items: result.items.slice(0, 100), hasMore: result.items.length > 100, unreadCount: result.unread[0]?.count ?? 0 });
+  const queryRows = await CustomerQueryModel.aggregate([
+    { $match: await queryScope(user) }, { $unwind: '$messages' },
+    { $match: { 'messages.recipient': userId } },
+    { $facet: {
+      items: [{ $project: { _id: 0, id: '$messages._id', kind: { $literal: 'query' }, queryId: '$_id', caseId: '$caseId', message: { $concat: ['Customer query: ', '$subject'] }, createdAt: '$messages.createdAt', read: { $ne: [{ $ifNull: ['$messages.readAt', null] }, null] } } }, { $sort: { read: 1, createdAt: -1, id: -1 } }, { $limit: 101 }],
+      unread: [{ $match: { 'messages.readAt': { $exists: false } } }, { $count: 'count' }]
+    } }
+  ]).option({ maxTimeMS: 10000 });
+  const queryResult = queryRows[0];
+  const items = [...result.items, ...queryResult.items].sort((a,b) => Number(a.read)-Number(b.read) || new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime() || String(b.id).localeCompare(String(a.id)));
+  res.json({ items: items.slice(0, 100), hasMore: items.length > 100, unreadCount: (result.unread[0]?.count ?? 0) + (queryResult.unread[0]?.count ?? 0) });
 };
 
 export const postApiCasesByidNotificationsBynotificationIdRead: RequestHandler = async (req, res) => {

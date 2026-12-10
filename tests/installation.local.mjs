@@ -31,16 +31,18 @@ const { connectDatabase, disconnectDatabase } = await import('../dist/database/c
 const { ProcessUserModel } = await import('../dist/process/process-user.model.js');
 const { ProcessCaseModel } = await import('../dist/process/process-case.model.js');
 const { CustomerDocumentModel } = await import('../dist/models/customer-document.model.js');
+const { CustomerModel } = await import('../dist/models/customer.model.js');
 const { app } = await import('../dist/app.js');
 await connectDatabase();
 let server;
 try {
   const passwordHash = await bcrypt.hash('password-test-123', 4);
   const users = {};
-  for (const role of ['MD', 'OH', 'OE', 'VDR', 'DISCOM', 'AH', 'AE']) users[role] = await ProcessUserModel.create({ name: role, email: `${role.toLowerCase()}@example.test`, role, passwordHash });
+  for (const role of ['MD', 'OH', 'OE', 'VDR', 'DISCOM', 'AH', 'AE', 'PC']) users[role] = await ProcessUserModel.create({ name: role, email: `${role.toLowerCase()}@example.test`, role, passwordHash });
   await ProcessUserModel.create({ name: 'Other AE', email: 'other-ae@example.test', role: 'AE', passwordHash });
   await ProcessUserModel.create({ name: 'Other OE', email: 'other@example.test', role: 'OE', passwordHash });
   const customer = new Types.ObjectId();
+  await CustomerModel.create({ _id: customer, state: 'Chhattisgarh' });
   const item = await ProcessCaseModel.create({ customer, status: 'MATERIAL_DISPATCHED', assignedAE: users.AE._id, assignedVendor: users.VDR._id, documents: [
     { documentType: 'AADHAAR_FRONT', source: 'LINK', url: 'https://drive.google.com/file/d/test-document/view', fileName: 'Aadhaar', updatedBy: users.MD._id },
     { documentType: 'PAN', source: 'S3', key: 'test/pan.pdf', fileName: 'PAN', mimeType: 'application/pdf', updatedBy: users.MD._id }
@@ -54,7 +56,7 @@ try {
     return { status: response.status, data: response.status === 204 ? null : await response.json() };
   }
   async function login(email) { const r = await request('/api/auth/login', null, { email, password: 'password-test-123' }); assert.equal(r.status, 200); return r.data.token; }
-  const md = await login('md@example.test'), oh = await login('oh@example.test'), oe = await login('oe@example.test'), other = await login('other@example.test'), vendor = await login('vdr@example.test'), discom = await login('discom@example.test'), ah = await login('ah@example.test'), ae = await login('ae@example.test'), otherAE = await login('other-ae@example.test');
+  const md = await login('md@example.test'), oh = await login('oh@example.test'), oe = await login('oe@example.test'), other = await login('other@example.test'), vendor = await login('vdr@example.test'), discom = await login('discom@example.test'), ah = await login('ah@example.test'), ae = await login('ae@example.test'), otherAE = await login('other-ae@example.test'), pc = await login('pc@example.test');
   const root = `/api/cases/${item.id}`;
   assert.equal((await request(`${root}/transition`, oh, { status: 'INSTALLATION_IN_PROCESS' })).status, 400);
   assert.equal((await request(`${root}/assign`, oh, { role: 'OE', userId: users.OE.id })).status, 200);
@@ -119,6 +121,8 @@ try {
   const dcr = await request(`${root}/transition`, vendor, { status: 'DCR_DONE', attachmentKeys: [certificate.data.key,invoice.data.key,receipt.data.key], stageDetails: { dcrCertificateNumber: 'DCR-123', dcrCertificateDate: '2026-12-01' } });
   assert.equal(dcr.status, 200); assert.equal(dcr.data.metering.dcrCertificateNumber, 'DCR-123');assert.ok(dcr.data.attachments.some(x=>x.kind==='DCR_CERTIFICATE'));assert.ok(dcr.data.attachments.some(x=>x.kind==='VENDOR_INVOICE'));assert.ok(dcr.data.attachments.some(x=>x.kind==='METER_PAYMENT_RECEIPT'));
   assert.equal(dcr.data.attachments[0].key, undefined);
+  assert.ok((await request('/api/notifications', pc)).data.items.some(notification => notification.caseId === item.id && notification.message.includes('create the Chhattisgarh PPA')));
+  assert.ok((await request('/api/notifications', pc)).data.items.some(notification => notification.caseId === item.id && notification.message.includes('create the CSPDCL application')));
   assert.equal((await request(root, discom)).status, 200);
   const documents = await request(`${root}/documents`, discom);
   assert.equal(documents.status, 200);

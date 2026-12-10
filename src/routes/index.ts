@@ -15,6 +15,7 @@ import followUpRoutes from './follow-ups.routes.js';
 import bankRoutes from './bank.routes.js';
 import documentRoutes from './documents.routes.js';
 import materialRoutes from './materials.routes.js';
+import queryRoutes from './queries.routes.js';
 
 // Only health and login may run without an authenticated Process Hub session.
 export const publicRoutes = express.Router();
@@ -36,3 +37,4 @@ protectedRoutes.use(followUpRoutes);
 protectedRoutes.use(bankRoutes);
 protectedRoutes.use(documentRoutes);
 protectedRoutes.use(materialRoutes);
+protectedRoutes.use(queryRoutes);

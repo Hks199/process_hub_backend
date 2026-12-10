@@ -1,0 +1,52 @@
+if (process.env.PROCESS_HUB_ALLOW_LOCAL_TEST !== '1') throw new Error('Local test opt-in required');
+import assert from 'node:assert/strict';
+import bcrypt from 'bcryptjs';
+process.env.MONGODB_URI='mongodb://127.0.0.1:27092';process.env.PROCESS_DATABASE_NAME=`query_test_${process.pid}`;process.env.MANAGEMENT_DATABASE_NAME='management_query_test';process.env.JWT_SECRET='local-query-test-secret-at-least-32-characters';process.env.LOG_LEVEL='silent';
+const {connectDatabase,disconnectDatabase}=await import('../dist/database/connection.js');
+const {ProcessUserModel}=await import('../dist/process/process-user.model.js');
+const {ProcessCustomerModel}=await import('../dist/models/process-customer.model.js');
+const {ProcessCaseModel}=await import('../dist/process/process-case.model.js');
+const {app}=await import('../dist/app.js');await connectDatabase();let server;
+try {
+ const hash=await bcrypt.hash('password-test-123',4),users={};
+ for(const [key,role] of [['ah','AH'],['ae','AE'],['be','BE'],['other','AE'],['vendor','VDR'],['otherVendor','VDR']])users[key]=await ProcessUserModel.create({name:key,email:`${key.toLowerCase()}@example.test`,role,passwordHash:hash});
+ const customer=await ProcessCustomerModel.create({customerName:'Visible Customer',customerCode:'CODE',mobileNumber:'123456',importKey:'one',createdBy:users.ah.id});
+ const item=await ProcessCaseModel.create({customer:customer.id,customerSource:'PROCESS',status:'DCR_DONE',assignedAE:users.ae.id,assignedVendor:users.vendor.id});
+ server=await new Promise(resolve=>{const l=app.listen(0,'127.0.0.1',()=>resolve(l))});const base=`http://127.0.0.1:${server.address().port}`;
+ async function req(path,token,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{...(token?{Authorization:`Bearer ${token}`} : {}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});return {status:r.status,data:r.status===204?null:await r.json()};}
+ async function login(key){const r=await req('/api/auth/login',null,{email:`${key.toLowerCase()}@example.test`,password:'password-test-123'});assert.equal(r.status,200);return r.data.token;}
+ const ah=await login('ah'),ae=await login('ae'),be=await login('be'),other=await login('other'),vendor=await login('vendor'),otherVendor=await login('otherVendor');
+ let r=await req(`/api/queries/recipients?role=VDR&caseId=${item.id}`,ah);assert.deepEqual(r.data.map(p=>p._id),[users.vendor.id]);
+ r=await req('/api/queries/customers?q=visible',ah);assert.equal(r.status,200);assert.equal(r.data.items[0].caseId,item.id);
+ r=await req('/api/queries/customers?q=.%2A',ah);assert.equal(r.data.items.length,0);
+ r=await req('/api/queries/customers?q=visible',other);assert.equal(r.data.items.length,0);
+ const payload={caseId:item.id,recipientId:users.be.id,subject:'Customer question',message:'Please review'};
+ assert.equal((await req('/api/queries',other,payload)).status,404);
+ assert.equal((await req('/api/queries',ah,{...payload,recipientId:users.otherVendor.id})).status,403);
+ assert.equal((await req('/api/queries',ah,{...payload,message:'  '})).status,400);
+ r=await req('/api/queries',ah,payload);assert.equal(r.status,201);const query=r.data.id;
+ assert.equal((await req(`/api/cases/${item.id}`,be)).status,404);
+ const received=await req(`/api/queries/${query}`,be);assert.equal(received.status,200);const messageIds=received.data.messages.map(m=>m._id);
+ assert.equal((await req(`/api/queries/${query}`,other)).status,404);
+ let notices=await req('/api/notifications',be);assert.equal(notices.data.unreadCount,1);assert.ok(notices.data.items.some(n=>n.kind==='query'&&n.queryId===query&&!n.read));
+ assert.equal((await req(`/api/queries/${query}/read`,other,{messageIds})).status,404);
+ assert.equal((await req(`/api/queries/${query}/read`,be,{messageIds})).status,204);
+ notices=await req('/api/notifications',be);assert.equal(notices.data.unreadCount,0);
+ assert.equal((await req(`/api/queries/${query}/replies`,ah,{message:'One more detail'})).status,201);
+ assert.equal((await req(`/api/queries/${query}/read`,be,{messageIds})).status,204);
+ notices=await req('/api/notifications',be);assert.equal(notices.data.unreadCount,1);
+ const updatedForBe=await req(`/api/queries/${query}`,be);
+ assert.equal((await req(`/api/queries/${query}/read`,be,{messageIds:updatedForBe.data.messages.map(m=>m._id)})).status,204);
+ notices=await req('/api/notifications',be);assert.equal(notices.data.unreadCount,0);
+ assert.equal((await req(`/api/queries/${query}/replies`,be,{message:'I will check'})).status,201);
+ notices=await req('/api/notifications',ah);assert.ok(notices.data.items.some(n=>n.kind==='query'&&n.queryId===query&&!n.read));
+ assert.equal((await req(`/api/queries/${query}`,ah)).data.messages.length,3);
+ r=await req('/api/queries',ah,{...payload,recipientId:users.vendor.id});assert.equal(r.status,201);const vendorQuery=r.data.id;
+ assert.equal((await req(`/api/queries/${vendorQuery}`,vendor)).status,200);
+ assert.equal((await req(`/api/queries/${vendorQuery}`,otherVendor)).status,404);
+ await ProcessCaseModel.updateOne({_id:item.id},{$set:{status:'NET_METERING_IN_PROCESS'}});
+ assert.equal((await req(`/api/queries/${vendorQuery}`,vendor)).status,404);
+ assert.equal((await req('/api/queries',vendor)).data.items.length,0);
+ assert.equal((await req('/api/notifications',vendor)).data.items.some(n=>n.queryId===vendorQuery),false);
+ console.log('Customer query access, replies, notifications, read counts and vendor isolation passed');
+}finally{if(server)await new Promise(resolve=>server.close(resolve));await disconnectDatabase();}
