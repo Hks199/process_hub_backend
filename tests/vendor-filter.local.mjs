@@ -57,6 +57,12 @@ try {
  let statePath=`/api/cases/page?limit=1&state=gujarat&vendor=${users.v1.id}`, stateIds=[];
  do {r=await req(statePath,ae);assert.equal(r.status,200);stateIds.push(...r.data.items.map(x=>x._id));statePath=r.data.nextCursor?`/api/cases/page?limit=1&state=gujarat&vendor=${users.v1.id}&cursor=${encodeURIComponent(r.data.nextCursor)}`:null;} while(statePath);
  assert.deepEqual(new Set(stateIds),new Set([a.id,b.id,localCase.id]));
+ r=await req(`/api/cases/page?limit=1&state=gujarat&vendor=${users.v1.id}`,ae);assert.equal(r.data.total,3);assert.equal(r.data.stageCounts.find(x=>x.status==='SEND_TO_VENDOR').count,3);const next=r.data.nextCursor;r=await req(`/api/cases/page?limit=1&state=gujarat&vendor=${users.v1.id}&cursor=${encodeURIComponent(next)}`,ae);assert.equal(r.data.total,3);
+ r=await req('/api/cases/page?search=local&stage=SEND_TO_VENDOR',ae);assert.equal(r.data.total,1);assert.equal(r.data.items[0]._id,localCase.id);
+ r=await req('/api/cases/page?search=hidden',ae);assert.equal(r.data.total,0);assert.equal(r.data.items.length,0);
+ r=await req('/api/cases/page?search=hidden',ah);assert.equal(r.data.total,1);
+ r=await req('/api/cases/page?search=.%2A',ah);assert.equal(r.data.total,0);
+ r=await req('/api/cases/page?stage=NOT_A_STAGE',ah);assert.equal(r.status,400);
  r=await req('/api/cases/page?state=Gujarat',v1);assert.deepEqual(new Set(r.data.items.map(x=>x._id)),new Set([b.id,localCase.id]));
  r=await req('/api/cases/page?state=Maharashtra',ae);assert.deepEqual(r.data.items.map(x=>x._id),[c.id]);
  r=await req('/api/cases/page?state=.%2A',ah);assert.equal(r.data.items.length,0);

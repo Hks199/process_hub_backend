@@ -46,6 +46,33 @@ export const getApiCasesPage: RequestHandler = async (req, res) => {
   const to = req.query.to === undefined ? undefined : dateOnly(req.query.to);
   if (from && to && from > to) fail(400, 'From date must not be after to date');
   if (from || to) filter.createdAt = { ...(from ? { $gte: from } : {}), ...(to ? { $lt: new Date(to.getTime() + 86400000) } : {}) };
+  if (req.query.search !== undefined) {
+    if (typeof req.query.search !== 'string' || req.query.search.trim().length > 120) fail(400, 'Invalid search');
+    const term = (req.query.search as string).trim();
+    if (term) {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const match = new RegExp(escaped, 'i');
+      const criteria = { $or: [{ customerName: match }, { customerCode: match }, { mobileNumber: match }] };
+      const [management, process] = await Promise.all([CustomerModel.find(criteria).select('_id').lean(), ProcessCustomerModel.find(criteria).select('_id').lean()]);
+      filter.$and = [...((filter.$and as Record<string, unknown>[] | undefined) ?? []), { $or: [
+        { customerSource: { $ne: 'PROCESS' }, customer: { $in: management.map(item => item._id) } },
+        { customerSource: 'PROCESS', customer: { $in: process.map(item => item._id) } }
+      ] }];
+    }
+  }
+  const stage = req.query.stage;
+  if (stage !== undefined && (typeof stage !== 'string' || !visibleCaseStages(actor(req).role, actor(req).id).includes(stage as ProcessStatus))) fail(400, 'Invalid stage');
+  // Aggregation does not perform Mongoose's normal ObjectId casting.
+  const countFilter = { ...filter };
+  for (const field of ['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor']) {
+    if (typeof countFilter[field] === 'string') countFilter[field] = new Types.ObjectId(countFilter[field] as string);
+  }
+  const counts = await ProcessCaseModel.aggregate<{ _id: string; count: number }>([
+    { $match: countFilter }, { $group: { _id: '$status', count: { $sum: 1 } } }
+  ]);
+  const stageCounts = counts.map(row => ({ status: row._id, count: row.count }));
+  const total = stage ? stageCounts.find(row => row.status === stage)?.count ?? 0 : stageCounts.reduce((sum, row) => sum + row.count, 0);
+  if (stage) filter.$and = [...((filter.$and as Record<string, unknown>[] | undefined) ?? []), { status: stage }];
   if (cursor) filter.$or = [{ updatedAt: { $lt: cursor.updatedAt } }, { updatedAt: cursor.updatedAt, _id: { $lt: cursor.id } }];
   const rows = await ProcessCaseModel.find(filter).select('customer customerSource status subsidy.status updatedAt assignedAE').sort({ updatedAt: -1, _id: -1 }).limit(limit + 1).lean();
   const hasMore = rows.length > limit;
@@ -53,7 +80,7 @@ export const getApiCasesPage: RequestHandler = async (req, res) => {
   await Promise.all([populateCustomers(items), ProcessCaseModel.populate(items, { path: 'assignedAE', select: 'name' })]);
   const last = items[items.length - 1];
   const nextCursor = hasMore && last?.updatedAt ? encodeCaseCursor(last.updatedAt, last._id) : null;
-  res.json({ items, nextCursor, visibleStages: visibleCaseStages(actor(req).role, actor(req).id) });
+  res.json({ items, nextCursor, total, stageCounts, visibleStages: visibleCaseStages(actor(req).role, actor(req).id) });
 };
 
 export const getCaseStates: RequestHandler = async (req, res) => {
