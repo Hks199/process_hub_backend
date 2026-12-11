@@ -5,7 +5,10 @@ run_id=${1:?Missing run ID}; sha=${2:?Missing commit SHA}
 base=/srv/process-hub/api
 archive="$HOME/.process-hub-incoming/api-${run_id}.tar.gz"
 envfile="$HOME/.process-hub-incoming/api-${run_id}.env"
-[[ -f "$archive" && -f "$envfile" && -d "$base/releases" ]] || { echo 'Server is not provisioned or archive is missing' >&2; exit 1; }
+[[ -f "$archive" ]] || { echo "Missing uploaded API archive: $archive" >&2; exit 1; }
+[[ -f "$envfile" ]] || { echo "Missing uploaded API configuration: $envfile" >&2; exit 1; }
+[[ -d "$base/releases" ]] || { echo "Missing API release directory: $base/releases; provision the server before deploying" >&2; exit 1; }
+[[ -w "$base" && -w "$base/releases" ]] || { echo "Deployment user cannot write to $base or $base/releases" >&2; exit 1; }
 exec 9>"$base/deploy.lock"; flock -x 9
 release="$base/releases/${sha}-${run_id}"
 [[ ! -e "$release" ]] || { echo 'Release already exists' >&2; exit 1; }
