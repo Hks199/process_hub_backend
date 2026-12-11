@@ -183,7 +183,7 @@ export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
   if (target === 'BE' && !['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status)) fail(400, 'Bank assignment is not available at this stage');
   if (target === 'OE' && !['MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS'].includes(item.status)) fail(400, 'Assign an operation executive after material dispatch');
   if (target === 'VDR' && (!['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(item.status) || verifiedPaise(item.disbursements) <= 0)) fail(400, 'Vendor assignment requires a verified disbursement');
-  const assignee = await ProcessUserModel.findOne({ _id: userId, role: target, isActive: true }).select('name').lean();
+  const assignee = await ProcessUserModel.findOne({ _id: userId, role: target as ProcessRole, isActive: true }).select('name').lean();
   if (!assignee) fail(400, 'An active user with the selected role is required');
   const before = item[rule.field]?.toString();
   const reason = text(req.body?.reason, 1000);

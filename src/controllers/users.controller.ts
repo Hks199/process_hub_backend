@@ -20,7 +20,7 @@ export const postApiUsers: RequestHandler = async (req, res) => {
   if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !validNewPassword(req.body?.password) || !PROCESS_ROLES.includes(role as ProcessRole)) fail(400, 'Valid name, email, role and password of at least 12 characters and at most 72 UTF-8 bytes are required');
   const password = req.body.password.trim() as string;
   const identities = await identityFields(req.body ?? {});
-  const user = await ProcessUserModel.create({ name, email, passwordHash: await bcrypt.hash(password, 12), role, ...identities });
+  const user = await ProcessUserModel.create({ name, email, passwordHash: await bcrypt.hash(password, 12), role: role as ProcessRole, ...identities });
   res.status(201).json({ id: user.id, name, email, role, ...identities });
 };
 

@@ -12,7 +12,7 @@ export const getApiMasterData: RequestHandler = async (req, res) => {
   const category = req.query.category;
   if (category !== undefined && (typeof category !== 'string' || !MASTER_CATEGORIES.includes(category as typeof MASTER_CATEGORIES[number]))) fail(400, 'Invalid master category');
   await migrateLegacyMaterialSettings();
-  const filter = { ...(category ? { category } : {}), ...(includeInactive ? {} : { isActive: true }) };
+  const filter = { ...(category ? { category: category as typeof MASTER_CATEGORIES[number] } : {}), ...(includeInactive ? {} : { isActive: true }) };
   res.json(await MasterDataModel.find(filter).select('-history').sort({ category: 1, sortOrder: 1, label: 1 }).limit(1000).lean());
 };
 
@@ -26,7 +26,7 @@ export const postApiMasterData: RequestHandler = async (req, res) => {
   let indexes: Awaited<ReturnType<typeof MasterDataModel.collection.indexes>> = [];
   try { indexes = await MasterDataModel.collection.indexes(); } catch { /* collection/index not initialized */ }
   if (!indexes.some(index => index.name === 'unique_master_category_code' && index.unique && index.key?.category === 1 && index.key?.code === 1 && Object.keys(index.key).length === 2 && !index.sparse && !index.partialFilterExpression)) fail(503, 'Master data index is not initialized');
-  const item = await MasterDataModel.create({ category, code, ...values, createdBy: user.id, updatedBy: user.id, history: [{ actor: user.id, requestId: res.locals.requestId, after: values }] });
+  const item = await MasterDataModel.create({ category: category as typeof MASTER_CATEGORIES[number], code, ...values, createdBy: user.id, updatedBy: user.id, history: [{ actor: user.id, requestId: res.locals.requestId, after: values }] });
   res.status(201).json(item);
 };
 

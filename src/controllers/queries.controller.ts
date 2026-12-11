@@ -56,7 +56,7 @@ export const getRecipients:RequestHandler = async(req,res) => {
     if (!item.assignedVendor || !await ProcessCaseModel.exists({ _id:item._id, ...caseReadVisibility('VDR',item.assignedVendor.toString()) })) return res.json([]);
     vendorFilter={_id:item.assignedVendor};
   }
-  const people=await ProcessUserModel.find({role,isActive:true,...vendorFilter,...(role==='VDR'?{}:{_id:{$ne:new Types.ObjectId(user.id)}})}).select('name role').sort({name:1,_id:1}).lean();
+  const people=await ProcessUserModel.find({role: role as ProcessRole,isActive:true,...vendorFilter,...(role==='VDR'?{}:{_id:{$ne:new Types.ObjectId(user.id)}})}).select('name role').sort({name:1,_id:1}).lean();
   res.json(people.filter(person=>person._id.toString()!==user.id));
 };
 export const listQueries:RequestHandler = async(req,res) => {

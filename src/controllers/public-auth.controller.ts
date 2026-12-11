@@ -25,7 +25,7 @@ export const postApiAuthLogin: RequestHandler = async (req, res) => {
     await ProcessUserModel.updateOne({ _id: user._id, passwordHash: user.passwordHash, isActive: true, ...unlocked }, [
       { $set: { failedLoginAttempts: { $add: [{ $cond: [expired, 0, { $ifNull: ['$failedLoginAttempts', 0] }] }, 1] } } },
       { $set: { lockedUntil: { $cond: [{ $gte: ['$failedLoginAttempts', 5] }, new Date(now.getTime() + 15 * 60_000), '$lockedUntil'] } } }
-    ]);
+    ], { updatePipeline: true });
     return fail(401, 'Invalid credentials or account temporarily locked');
   }
   const active = await ProcessUserModel.findOneAndUpdate({ _id: user._id, passwordHash: user.passwordHash, isActive: true, ...unlocked }, { $set: { failedLoginAttempts: 0 }, $unset: { lockedUntil: 1 } }, { new: true }).select('+tokenVersion');
