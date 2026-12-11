@@ -19,6 +19,7 @@ try {
  const hash=await bcrypt.hash('password-test-123',4),users={};
  for(const role of ['PC','AH','MD','DISCOM','AE'])users[role]=await ProcessUserModel.create({name:role,email:`${role.toLowerCase()}@example.test`,role,passwordHash:hash});
  async function make(name,state,status) {const customer=await ProcessCustomerModel.create({customerName:name,customerCode:name,mobileNumber:'123456',importKey:name,createdBy:users.PC.id,siteAddress:'Street <script>',state,district:'Raipur',requiredCapacityKW:3});return ProcessCaseModel.create({customer:customer.id,customerSource:'PROCESS',status,assignedAE:users.AE.id});}
+ const alias=await make('Customer Alias','Chhattishghar','DCR_DONE');
  const cg=await make('Customer A','Chhattisgarh','DCR_DONE'),other=await make('Customer B','Gujarat','DCR_DONE'),early=await make('Customer C','CG','INSTALLATION_DONE');
  server=await new Promise(resolve=>{const l=app.listen(0,'127.0.0.1',()=>resolve(l))});const base=`http://127.0.0.1:${server.address().port}`;
  async function req(path,token,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{...(token?{Authorization:`Bearer ${token}`} : {}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});return {status:r.status,data:await r.json()};}
@@ -36,6 +37,7 @@ try {
  assert.ok(!html.includes('Customer B'));assert.ok(!html.includes('<script>'));
  for(const token of [pc,ah,md,discom]){const docs=await req(`${root}/documents`,token);assert.equal(docs.status,200);assert.ok(docs.data.some(d=>d._id===made.data.documentId));assert.equal((await req(`${root}/documents/${made.data.documentId}`,token)).status,200);}
  const hidden=await req(`${root}/documents`,ae);assert.equal(hidden.data.some(d=>d._id===made.data.documentId),false);assert.equal((await req(`${root}/documents/${made.data.documentId}`,ae)).status,403);
+ assert.equal((await req(`/api/cases/${alias.id}/ppa`,pc,data)).status,201);
  assert.ok((await req('/api/notifications',discom)).data.items.some(n=>n.caseId===cg.id&&n.message.includes('Agreement created')));
  console.log('PPA generation, customer data, scoped access and mocked S3 checks passed');
 } finally {if(server)await new Promise(resolve=>server.close(resolve));await disconnectDatabase();}

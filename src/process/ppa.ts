@@ -4,7 +4,7 @@ import { ppaLetterhead } from './ppa-logo.js';
 export function isChhattisgarh(value: unknown): boolean {
   if (typeof value !== 'string') return false;
   const normalized = value.toLowerCase().replace(/[^a-z]/g, '');
-  return ['chhattisgarh', 'chattisgarh', 'chhattishgarh', 'chhattisgargh', 'cg'].includes(normalized);
+  return ['chhattisgarh','chattisgarh','chhattishgarh','chhattisgargh','chhattisghar','chattisghar','chhattishghar','cg'].includes(normalized);
 }
 
 export type PpaFields = { city: string; agreementDate: string; name: string; address: string; bpNumber: string; capacity: string; tariff?: string };
