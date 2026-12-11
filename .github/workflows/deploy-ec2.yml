@@ -1,0 +1,52 @@
+name: Deploy api to EC2
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: process-hub-api-production
+  cancel-in-progress: false
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      EC2_HOST: ${{ vars.EC2_HOST || '13.238.254.12' }}
+      EC2_USER: ${{ vars.EC2_USER }}
+      EC2_KNOWN_HOSTS: ${{ vars.EC2_KNOWN_HOSTS }}
+      EC2_SSH_PRIVATE_KEY: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Prepare production dependencies
+        run: npm ci --omit=dev
+      - run: tar -czf release.tar.gz dist node_modules package.json package-lock.json
+      - name: Configure verified SSH connection
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EC2_HOST" =~ ^[a-zA-Z0-9.-]+$ && "$EC2_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          test -n "$EC2_KNOWN_HOSTS" && test -n "$EC2_SSH_PRIVATE_KEY"
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$EC2_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          printf '%s\n' "$EC2_SSH_PRIVATE_KEY" > "$HOME/.ssh/process-hub-deploy"
+          chmod 600 "$HOME/.ssh/known_hosts" "$HOME/.ssh/process-hub-deploy"
+      - name: Upload and activate api release
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          ssh -i "$HOME/.ssh/process-hub-deploy" -o BatchMode=yes -o StrictHostKeyChecking=yes "$EC2_USER@$EC2_HOST" 'install -d -m 700 "$HOME/.process-hub-incoming"'
+          scp -i "$HOME/.ssh/process-hub-deploy" -o BatchMode=yes -o StrictHostKeyChecking=yes release.tar.gz "$EC2_USER@$EC2_HOST:.process-hub-incoming/api-${run_id}.tar.gz"
+          ssh -i "$HOME/.ssh/process-hub-deploy" -o BatchMode=yes -o StrictHostKeyChecking=yes "$EC2_USER@$EC2_HOST" "bash -s -- ${run_id} ${GITHUB_SHA}" < deploy/ec2/activate-api.sh
+      - name: Remove SSH credentials
+        if: always()
+        run: rm -f "$HOME/.ssh/process-hub-deploy" "$HOME/.ssh/known_hosts"

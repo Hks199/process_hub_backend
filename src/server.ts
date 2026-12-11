@@ -18,7 +18,7 @@ async function start(): Promise<void> {
   void runReminders();
   const reminderTimer = setInterval(() => { void runReminders(); }, 5 * 60_000);
   reminderTimer.unref();
-  const server = app.listen(port, () => logger.info({ event: 'server_listening', port }, 'Process Hub API listening'));
+  const server = app.listen(port, process.env.BIND_ADDRESS || '0.0.0.0', () => logger.info({ event: 'server_listening', port }, 'Process Hub API listening'));
   server.on('error', error => {
     logger.fatal({ event: 'server_error', ...safeErrorFields(error) }, 'HTTP server failed');
     void disconnectDatabase().catch(() => undefined).finally(() => { process.exitCode = 1; });

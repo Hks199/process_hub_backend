@@ -35,3 +35,7 @@ Use your managed database provider's documented backup and point-in-time recover
 The performance-index integration test checks index creation and a hinted pagination query plan on a small fixture. It is not a load test and does not establish production throughput or latency. Benchmark representative data and monitor working set, document size, aggregation latency and index growth before choosing capacity. The embedded case history and notifications can approach MongoDB's document-size limit; plan migration before that becomes an operational issue.
 
 `Dockerfile` and `compose.yaml` were statically validated using `docker compose config`; building and running them requires an active Docker daemon. `.github/workflows/backend.yml` runs backend unit checks and a high-severity production-dependency audit when a repository is hosted on GitHub. The workflow does not run mobile, browser, MongoDB or S3 integration tests.
+
+## EC2 deployment
+
+For an API-only deployment, see [Backend-only EC2 and GitHub deployment](ec2-backend-deployment.md). The earlier [full-stack guide](ec2-github-deployment.md) is also available.

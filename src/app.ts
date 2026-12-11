@@ -13,6 +13,8 @@ const config = appConfig();
 const app = express();
 app.disable('x-powered-by');
 app.disable('etag');
+// Enable only behind a local proxy that replaces X-Forwarded-For.
+if (process.env.TRUST_PROXY_LOOPBACK === 'true') app.set('trust proxy', 'loopback');
 app.use((req, res, next) => {
   const requestId = randomUUID();
   const started = process.hrtime.bigint();
