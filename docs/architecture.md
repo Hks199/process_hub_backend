@@ -1,6 +1,6 @@
 # Process Hub architecture
 
-Process Hub is a separate service and set of clients. It uses its own `process_hub` MongoDB database on the configured cluster; the management application's `sunvika_management` database is a separate read-only source. Process Hub has its own customers, users, sessions, cases and settings. Workbook document links are held with Process Hub customer records, and uploaded attachments use the configured S3 bucket. The two database names must differ.
+Process Hub is a separate service and set of clients. It uses its own `process_hub` MongoDB database on the configured cluster; the management application's `sunvika_management` database is a separate read-only source. Process Hub has its own customers, users, sessions, cases and settings. Workbook document links are held with Process Hub customer records, and uploaded attachments use the configured S3 bucket. The deployment can instead set both database names to `process_hub`; copy and verify any required management records first.
 
 ```mermaid
 flowchart LR

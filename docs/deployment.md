@@ -15,7 +15,7 @@ The container intentionally has no S3 configuration; uploads require S3 configur
 
 ## Production prerequisites
 
-- Use a supported managed MongoDB deployment with authentication, TLS, private networking and backups. Give the application read/write access only to its Process Hub database and read-only access to the required management collections. Set different `PROCESS_DATABASE_NAME` and `MANAGEMENT_DATABASE_NAME` values. Never initialize or synchronize indexes on management collections.
+- Use a supported managed MongoDB deployment with authentication, TLS, private networking and backups. Give the application read/write access only to its Process Hub database and read-only access to the required management collections. Both database names can be set to `process_hub` after required management records have been copied and verified. Never initialize or synchronize indexes on externally owned management collections.
 - Provide a unique `JWT_SECRET`, HTTPS `CORS_ORIGINS`, `MONGODB_URI`, S3 bucket and AWS region through a secret manager or runtime environment. Prefer IAM workload identity for S3. The server uses one eight-hour bearer token and revocable sessions; it does not implement refresh tokens.
 - Restrict S3 bucket access and block public access. Files are stored without malware scanning. Ensure production has TLS end to end and configure ingress timeouts and size limits consistent with the API.
 - Current rate limiting is **per process**, not shared. Do not rely on it as the sole abuse control across instances. Deploy a proven shared gateway limit and trusted proxy configuration before running multiple instances. Avoid blindly enabling `trust proxy`.

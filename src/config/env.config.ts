@@ -49,11 +49,14 @@ export function databaseConfig(env: NodeJS.ProcessEnv = process.env): { uri: str
   if (!Number.isInteger(maxPoolSize) || maxPoolSize < 1 || maxPoolSize > 200) {
     throw new Error('MONGODB_MAX_POOL_SIZE must be an integer between 1 and 200');
   }
-  const processDatabase = env.PROCESS_DATABASE_NAME?.trim() || 'process_hub';
+  const databasePath = uri.match(/^mongodb(?:\+srv)?:\/\/[^/?]+\/([^?]*)/i)?.[1];
+  let uriDatabase = '';
+  try { uriDatabase = databasePath ? decodeURIComponent(databasePath) : ''; }
+  catch { throw new Error('Invalid MongoDB database name'); }
+  const processDatabase = env.PROCESS_DATABASE_NAME?.trim() || uriDatabase || 'process_hub';
   const managementDatabase = managementDatabaseName(env);
   for (const name of [processDatabase, managementDatabase]) {
     if (!name || /[\\/\. "$\x00]/.test(name)) throw new Error('Invalid MongoDB database name');
   }
-  if (processDatabase === managementDatabase) throw new Error('Process Hub and management databases must be different');
   return { uri, maxPoolSize, processDatabase, managementDatabase };
 }

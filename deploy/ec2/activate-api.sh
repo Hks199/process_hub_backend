@@ -4,12 +4,15 @@ run_id=${1:?Missing run ID}; sha=${2:?Missing commit SHA}
 [[ "$run_id" =~ ^[0-9]+-[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 2
 base=/srv/process-hub/api
 archive="$HOME/.process-hub-incoming/api-${run_id}.tar.gz"
-[[ -f "$archive" && -d "$base/releases" ]] || { echo 'Server is not provisioned or archive is missing' >&2; exit 1; }
+envfile="$HOME/.process-hub-incoming/api-${run_id}.env"
+[[ -f "$archive" && -f "$envfile" && -d "$base/releases" ]] || { echo 'Server is not provisioned or archive is missing' >&2; exit 1; }
 exec 9>"$base/deploy.lock"; flock -x 9
 release="$base/releases/${sha}-${run_id}"
 [[ ! -e "$release" ]] || { echo 'Release already exists' >&2; exit 1; }
 mkdir -m 755 "$release"
 tar -xzf "$archive" -C "$release"
+mv "$envfile" "$release/api.env"
+chmod 600 "$release/api.env"
 rm -f -- "$archive"
 previous=$(readlink "$base/current" || true)
 ln -s "$release" "$base/current.next-${run_id}"

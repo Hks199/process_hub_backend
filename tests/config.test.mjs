@@ -17,7 +17,9 @@ test('configuration validates origins, environment and secrets without disclosin
 test('database configuration separates Process Hub and management databases', () => {
   const env = { MONGODB_URI: 'mongodb://localhost:27017' };
   assert.equal(databaseConfig(env).processDatabase, 'process_hub');
-  assert.throws(() => databaseConfig({ ...env, PROCESS_DATABASE_NAME: 'same', MANAGEMENT_DATABASE_NAME: 'same' }), /different/);
+  assert.equal(databaseConfig({ MONGODB_URI: 'mongodb://localhost:27017/my_database?authSource=admin' }).processDatabase, 'my_database');
+  assert.equal(databaseConfig({ MONGODB_URI: 'mongodb://localhost:27017/my_database', PROCESS_DATABASE_NAME: 'override' }).processDatabase, 'override');
+  assert.equal(databaseConfig({ ...env, PROCESS_DATABASE_NAME: 'same', MANAGEMENT_DATABASE_NAME: 'same' }).managementDatabase, 'same');
   assert.throws(() => databaseConfig({ ...env, MONGODB_MAX_POOL_SIZE: '0' }), /MONGODB_MAX_POOL_SIZE/);
 });
 test('safe error fields never include exception messages', () => {

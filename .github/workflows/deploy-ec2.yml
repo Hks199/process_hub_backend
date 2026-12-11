@@ -39,14 +39,20 @@ jobs:
           printf '%s\n' "$EC2_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           printf '%s\n' "$EC2_SSH_PRIVATE_KEY" > "$HOME/.ssh/process-hub-deploy"
           chmod 600 "$HOME/.ssh/known_hosts" "$HOME/.ssh/process-hub-deploy"
+      - name: Prepare production configuration
+        env:
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+        run: python3 deploy/ec2/render-env.py deploy/ec2/production.json "$RUNNER_TEMP/process-hub-api.env"
       - name: Upload and activate api release
         shell: bash
         run: |
           set -euo pipefail
           run_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           ssh -i "$HOME/.ssh/process-hub-deploy" -o BatchMode=yes -o StrictHostKeyChecking=yes "$EC2_USER@$EC2_HOST" 'install -d -m 700 "$HOME/.process-hub-incoming"'
+          scp -i "$HOME/.ssh/process-hub-deploy" -o BatchMode=yes -o StrictHostKeyChecking=yes "$RUNNER_TEMP/process-hub-api.env" "$EC2_USER@$EC2_HOST:.process-hub-incoming/api-${run_id}.env"
           scp -i "$HOME/.ssh/process-hub-deploy" -o BatchMode=yes -o StrictHostKeyChecking=yes release.tar.gz "$EC2_USER@$EC2_HOST:.process-hub-incoming/api-${run_id}.tar.gz"
           ssh -i "$HOME/.ssh/process-hub-deploy" -o BatchMode=yes -o StrictHostKeyChecking=yes "$EC2_USER@$EC2_HOST" "bash -s -- ${run_id} ${GITHUB_SHA}" < deploy/ec2/activate-api.sh
       - name: Remove SSH credentials
         if: always()
-        run: rm -f "$HOME/.ssh/process-hub-deploy" "$HOME/.ssh/known_hosts"
+        run: rm -f "$HOME/.ssh/process-hub-deploy" "$HOME/.ssh/known_hosts" "$RUNNER_TEMP/process-hub-api.env"
