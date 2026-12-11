@@ -3,7 +3,7 @@
   "PORT": "5001",
   "BIND_ADDRESS": "127.0.0.1",
   "TRUST_PROXY_LOOPBACK": "true",
-  "CORS_ORIGINS": "https://hub.sunvika.in,https://processmanagementhub.sunvika.in",
+  "CORS_ORIGINS": "https://hub.sunvika.in,https://processmanagementhub.sunvika.in,https://processhubwebapp.vercel.app",
   "PROCESS_DATABASE_NAME": "process_hub",
   "MANAGEMENT_DATABASE_NAME": "process_hub",
   "MONGODB_MAX_POOL_SIZE": "10",
