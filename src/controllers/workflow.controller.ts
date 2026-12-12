@@ -67,7 +67,7 @@ export const transitionCase: RequestHandler = async (req, res) => {
   try { validateTransition({ from: item.status as ProcessStatus, to, role: user.role, assigned, remark: text(req.body?.remark, 1000), utr: text(req.body?.utr, 100), loanAmount, disbursementAmount: amount, attachmentKeys: keys, minimumInstallationPhotos, hasOutstandingLoan: storedLoanPaise > totalPaidPaise }); }
   catch (error) { return fail(400, (error as Error).message); }
   if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && !bankApprovalVerified(item)) fail(400, 'BH must verify the current Digital Approval Letter And Quotation before bank submission');
-  if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && !item.assignedBE) fail(400, 'Assign a bank executive before submitting documents to the bank');
+  if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && !item.assignedBE) fail(400, 'Assign a BANK and DISCOM Executive before submitting documents to the bank');
   if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && (!item.bankProgress?.status || ['NOT_STARTED', 'DOCUMENT_PREPARATION'].includes(item.bankProgress.status))) item.set('bankProgress.status', 'DOCUMENT_SENT_TO_BANK');
   let selectedBankVendor: { _id: Types.ObjectId; name: string } | null = null;
   if (to === 'BANK_LOAN_DONE') {
@@ -172,7 +172,7 @@ export const transitionCase: RequestHandler = async (req, res) => {
   const finalStatus = to === 'DISBURSEMENT_DONE' && item.history.some(h => h.toStatus === 'SUBSIDY_DONE') ? 'SUBSIDY_DONE' : to;
   item.status = finalStatus;
   item.history.push({ kind: 'STATUS', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, requestId: res.locals.requestId, ...(keyHash && commandHash ? { idempotencyKeyHash: keyHash, commandHash } : {}), at: new Date(), fromStatus: from, toStatus: finalStatus, remark: text(req.body?.remark, 1000), after: rejected ?? dispatchUpdate ?? vendorHandoff ?? (selectedBankVendor ? { selectedVendor: selectedBankVendor.name } : undefined) ?? (Object.keys(subsidyDetails).length ? { subsidyDetails } : Object.keys(stageDetails).length ? { stageDetails } : to === 'DISBURSEMENT_DONE' ? { verification: 'DISBURSEMENT_DONE' } : undefined) });
-  notifyTransition(item, to);
+  notifyTransition(item, to, from as ProcessStatus, text(req.body?.remark, 1000));
   if (to === 'DCR_DONE') {
     const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).select('state').lean() : await CustomerModel.findById(item.customer).select('state').lean();
     if (isChhattisgarh(customer?.state)) {

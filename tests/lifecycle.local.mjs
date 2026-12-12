@@ -17,6 +17,8 @@ process.env.MANAGEMENT_DATABASE_NAME = 'management_lifecycle_test';
 process.env.JWT_SECRET = 'local-lifecycle-secret-at-least-32-characters';
 process.env.PROCESS_S3_BUCKET = 'fake-lifecycle-bucket';
 process.env.AWS_REGION = 'us-east-1';
+process.env.AWS_ACCESS_KEY_ID = 'test-access-key';
+process.env.AWS_SECRET_ACCESS_KEY = 'test-secret-key';
 process.env.LOG_LEVEL = 'silent';
 const scanner = await startFakeClamd();
 process.env.MALWARE_SCAN_HOST = '127.0.0.1'; process.env.MALWARE_SCAN_PORT = String(scanner.port);
@@ -102,9 +104,9 @@ try {
   await transition('BE','DISBURSEMENT_SUBMITTED',{utr:'LIFE-FINAL',loanAmount:100,disbursementAmount:60});
   const completed=await transition('BH','DISBURSEMENT_DONE');
   assert.equal(completed.status,'SUBSIDY_DONE'); assert.equal(completed.financialSummary.remainingPaise,0);
-  assert.equal(completed.attachments.length,0);
+  assert.equal(completed.attachments.length,22);
   const stored=await ProcessCaseModel.findById(item._id); assert.equal(stored.attachments.length,22);
-  assert.equal((await call(`${root}/attachments/${stored.attachments[0]._id}`,tokens.BH)).status,403);
+  assert.equal((await call(`${root}/attachments/${stored.attachments[0]._id}`,tokens.BH)).status,200);
   assert.equal(completed.history.filter(entry=>entry.toStatus==='INSTALLATION_DONE').length,1);
   console.log('Full partial-loan lifecycle passed without restarting installation');
 } finally { if(server) await new Promise(resolve=>server.close(resolve)); await disconnectDatabase(); await scanner.close(); }

@@ -14,7 +14,7 @@ import { actor,dateOnly,fail,id,populateCustomers,requireRole,text } from './api
 export const getApiDashboard: RequestHandler = async (req, res) => {
   const user = actor(req), match = await reportingFilter(req, true);
   const byStatus = await ProcessCaseModel.aggregate([{ $match: match }, { $group: { _id: '$status', count: { $sum: 1 } } }, { $sort: { _id: 1 } }]).option({ maxTimeMS: 10000 });
-  const kinds = [...(['MD', 'PC', 'AH', 'AE'].includes(user.role) ? ['ADMIN'] : []), ...(['MD', 'PC', 'AH', 'BH', 'BE'].includes(user.role) ? ['BANK'] : [])];
+  const kinds = [...(['MD', 'PC', 'AH', 'AE'].includes(user.role) ? ['ADMIN'] : []), ...(['MD', 'PC', 'AH', 'BH', 'DISCOM', 'BE'].includes(user.role) ? ['BANK'] : [])];
   const today = new Date(); today.setUTCHours(0, 0, 0, 0);
   const followUpCounts = kinds.length ? await ProcessCaseModel.aggregate([{ $match: match }, { $unwind: '$followUps' }, { $match: { 'followUps.kind': { $in: kinds }, 'followUps.status': 'OPEN' } }, { $group: { _id: null, pending: { $sum: 1 }, overdue: { $sum: { $cond: [{ $lt: ['$followUps.dueAt', today] }, 1, 0] } } } }]).option({ maxTimeMS: 10000 }) : [];
   const result: Record<string, unknown> = { total: byStatus.reduce((sum, row) => sum + row.count, 0), byStatus: byStatus.map(row => ({ status: row._id, count: row.count })), pendingFollowUps: followUpCounts[0]?.pending ?? 0, overdueFollowUps: followUpCounts[0]?.overdue ?? 0, generatedAt: new Date() };
@@ -36,7 +36,7 @@ export const getApiDashboard: RequestHandler = async (req, res) => {
     const byId = new Map(people.map(person => [person._id.toString(), person]));
     result.assignedWorkload = workload.map(row => ({ userId: row._id, name: byId.get(row._id.toString())?.name ?? 'Unknown', role: byId.get(row._id.toString())?.role ?? '', count: row.count }));
   }
-  if (['MD', 'PC', 'AH', 'BH', 'BE'].includes(user.role)) {
+  if (['MD', 'PC', 'AH', 'BH', 'DISCOM', 'BE'].includes(user.role)) {
     const amount = (paise: string, rupees: string) => ({ $ifNull: [paise, { $round: [{ $multiply: [{ $ifNull: [rupees, 0] }, 100] }, 0] }] });
     const totals = await ProcessCaseModel.aggregate([{ $match: match }, { $project: { sanctioned: amount('$loanAmountPaise', '$loanAmount'), pending: amount('$pendingDisbursement.amountPaise', '$pendingDisbursement.amount'), paid: { $sum: { $map: { input: { $ifNull: ['$disbursements', []] }, as: 'p', in: amount('$$p.amountPaise', '$$p.amount') } } } } }, { $group: { _id: null, sanctionedPaise: { $sum: '$sanctioned' }, verifiedPaise: { $sum: '$paid' }, pendingPaise: { $sum: '$pending' } } }]).option({ maxTimeMS: 10000 });
     const financial = totals[0] ?? { sanctionedPaise: 0, verifiedPaise: 0, pendingPaise: 0 };

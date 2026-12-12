@@ -11,7 +11,7 @@ import { caseReadVisibility,caseVisibility,isAssigned } from '../process/access.
 import { bankDocumentReadiness } from '../process/document-readiness.js';
 import { loanSummary,toPaise,verifiedPaise } from '../process/money.js';
 import { ProcessCaseModel } from '../process/process-case.model.js';
-import { type ProcessRole } from '../process/roles.js';
+import { equivalentRoles, type ProcessRole } from '../process/roles.js';
 import { currentDepartments,currentResponsibleRoles } from '../process/tasks.js';
 import { availableTransitions,type ProcessStatus } from '../process/workflow.js';
 
@@ -31,7 +31,7 @@ export function text(value: unknown, max = 500): string { return typeof value ==
 
 export function id(value: unknown): string { if (typeof value !== 'string' || !/^[a-fA-F0-9]{24}$/.test(value)) fail(400, 'Invalid identifier'); return value; }
 
-export function requireRole(user: Actor, ...roles: ProcessRole[]): void { if (!roles.includes(user.role)) fail(403, 'Not permitted'); }
+export function requireRole(user: Actor, ...roles: ProcessRole[]): void { if (!equivalentRoles(user.role).some(role => roles.includes(role))) fail(403, 'Not permitted'); }
 
 
 
@@ -49,9 +49,9 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
   delete (result as { pendingUploads?: unknown }).pendingUploads;
   delete (result as { notifications?: unknown }).notifications;
   // Bank and admin executives do not need installation photographs or DCR files.
-  if (!['MD', 'PC', 'AH', 'OH', 'OE', 'VDR', 'DISCOM'].includes(user.role)) result.attachments.splice(0);
+  if (!['MD', 'PC', 'AH', 'OH', 'OE', 'VDR', 'DISCOM', 'BH'].includes(user.role)) result.attachments.splice(0);
   for (const attachment of result.attachments) delete (attachment as { key?: string }).key;
-  const canViewBank = ['MD', 'PC', 'AH', 'BH', 'BE'].includes(user.role);
+  const canViewBank = ['MD', 'PC', 'AH', 'BH', 'DISCOM', 'BE'].includes(user.role);
   const canViewAdmin = ['MD', 'PC', 'AH', 'AE'].includes(user.role);
   if (!canViewBank && user.role !== 'VDR') delete (result as { bankProgress?: unknown }).bankProgress;
   result.followUps = result.followUps.filter(followUp => followUp.kind === 'BANK' ? canViewBank : canViewAdmin) as typeof result.followUps;
@@ -61,7 +61,7 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
     delete (entry as { commandHash?: string }).commandHash;
   }
   if (!['MD', 'PC', 'AH', 'AE'].includes(user.role)) delete (result as { adminReview?: unknown }).adminReview;
-  if (!['MD', 'PC', 'AH', 'BH', 'BE', 'VDR'].includes(user.role)) {
+  if (!['MD', 'PC', 'AH', 'BH', 'DISCOM', 'BE', 'VDR'].includes(user.role)) {
     delete (result as { loanAmount?: unknown }).loanAmount;
     delete (result as { loanAmountPaise?: unknown }).loanAmountPaise;
     delete (result as { utrKeys?: unknown }).utrKeys;
@@ -120,13 +120,20 @@ export function notifyCase(item: Awaited<ReturnType<typeof getCase>>, message: s
   if (item.notifications.length > 300) item.set('notifications', item.notifications.slice(-300));
 }
 
-export function notifyTransition(item: Awaited<ReturnType<typeof getCase>>, status: ProcessStatus) {
+export function notifyTransition(item: Awaited<ReturnType<typeof getCase>>, status: ProcessStatus, from?: ProcessStatus, remark?: string) {
+  const returningName = (from === 'NAME_MODIFICATION_DONE' && status === 'NAME_CHANGE') || (from === 'NAME_CORRECTION_DONE' && status === 'NAME_CORRECTION');
+  if (returningName) {
+    const kind = status === 'NAME_CHANGE' ? 'Name change' : 'Name correction';
+    const message = `${kind} returned for rework: ${remark ?? ''}`.slice(0, 160);
+    notifyCase(item, message, 'DISCOM', item.assignedBE ?? undefined);
+    return;
+  }
   const roleTargets: Partial<Record<ProcessStatus, ProcessRole>> = {
-    NAME_CHANGE: 'DISCOM', BANK_LOAN: 'BH', BANK_LOAN_DONE: 'BH', DOCUMENT_SUBMITTED_TO_BANK: 'BH', DISBURSEMENT_SUBMITTED: 'BH', DISBURSEMENT_DONE: 'OH',
+    NAME_CHANGE: 'DISCOM', NAME_CORRECTION: 'DISCOM', NAME_CHANGE_IN_PROCESS: 'DISCOM', NAME_CORRECTION_IN_PROCESS: 'DISCOM', NAME_MODIFICATION_DONE: 'DISCOM', NAME_CORRECTION_DONE: 'DISCOM', BANK_LOAN: 'BH', BANK_LOAN_DONE: 'BH', DOCUMENT_SUBMITTED_TO_BANK: 'BH', DISBURSEMENT_SUBMITTED: 'BH', DISBURSEMENT_DONE: 'OH',
     MATERIAL_NOT_AVAILABLE: 'OH', MATERIAL_DISPATCHED: 'OH', INSTALLATION_HOLD: 'OH', INSTALLATION_IN_PROCESS: 'OH', INSTALLATION_DONE: 'OH', DCR_DONE: 'DISCOM',
     GENERATION_METER_SENT_TO_OH: 'OH', GENERATION_METER_INSTALLED: 'DISCOM', GENERATION_METER_ON: 'AH', SUBSIDY_DONE: 'BH'
   };
-  const targetUser = status === 'DISBURSEMENT_REJECTED' ? item.assignedBE : ['NAME_MODIFICATION_DONE', 'GENERATION_METER_ON'].includes(status) ? item.assignedAE :
+  const targetUser = status === 'DISBURSEMENT_REJECTED' ? item.assignedBE : ['NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'GENERATION_METER_ON'].includes(status) ? item.assignedAE :
     status === 'SEND_TO_VENDOR' || status === 'INSTALLATION_DONE' ? item.assignedVendor : undefined;
   if (status === 'SUBSIDY_DONE' && (item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0)) <= verifiedPaise(item.disbursements)) delete roleTargets.SUBSIDY_DONE;
   if (status === 'DISBURSEMENT_DONE' && item.status === 'SUBSIDY_DONE') delete roleTargets.DISBURSEMENT_DONE;

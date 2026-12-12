@@ -98,8 +98,8 @@ try {
   assert.equal((await request(`${root}/attachments/${photoId}`,other)).status,404);
   const alerts = await request('/api/notifications', vendor);
   assert.ok(alerts.data.items.some(notification => notification.caseId === item.id && notification.message.includes('installation done')));
-  assert.equal((await request(root, discom)).status, 404);
-  assert.equal((await request(`${root}/documents`, discom)).status, 404);
+  assert.equal((await request(root, discom)).status, 200);
+  assert.equal((await request(`${root}/documents`, discom)).status, 200);
   assert.equal((await request(`${root}/transition`, vendor, { status: 'DCR_DONE' })).status, 400);
   assert.equal((await request(`${root}/uploads`, oh, { kind: 'DCR_CERTIFICATE', contentType: 'application/pdf' })).status, 403);
   const certificate = await request(`${root}/uploads`, vendor, { kind: 'DCR_CERTIFICATE', contentType: 'application/pdf' });

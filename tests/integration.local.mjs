@@ -38,7 +38,7 @@ try {
   const item = await request('/cases', { token: users.AH.token, method: 'POST', body: { customerId: customer.insertedId.toString() }, expected: 201 });
   const path = `/cases/${item._id}`;
   const ahCase = await request(path, { token: users.AH.token });
-  assert.deepEqual(ahCase.availableTransitions, ['LOGIN_DONE', 'NAME_CHANGE']);
+  assert.deepEqual(ahCase.availableTransitions, ['LOGIN_DONE', 'NAME_CHANGE', 'NAME_CORRECTION']);
   await request(path, { token: users.AE.token, expected: 404 });
   await request(`${path}/review`, { token: users.AH.token, method: 'POST', body: { customerVerified: true } });
   await request(`${path}/assign`, { token: users.AH.token, method: 'POST', body: { role: 'AE', userId: users.AE.id } });

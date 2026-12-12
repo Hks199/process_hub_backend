@@ -9,7 +9,7 @@ const dir = await mkdtemp(path.join(workspace, '.phase14-mongo-'));
 const children = [];
 const binary = process.env.PROCESS_HUB_TEST_MONGOD || 'mongod';
 const env = { ...process.env, PROCESS_HUB_ALLOW_LOCAL_TEST: '1', LOG_LEVEL: 'silent' };
-const tests = ['root','identity','workflow-api','admin-bank','bank-loan','vendor-filter','financial','materials','material-master','installation','subsidy','phase11','performance','lifecycle','import','profile','queries'];
+const tests = ['root','identity','workflow-api','admin-bank','bank-loan','vendor-filter','financial','materials','material-master','installation','subsidy','phase11','performance','lifecycle','import','profile','queries','role-parity'];
 
 async function checkFree(port) {
   await new Promise((resolve, reject) => {

@@ -45,7 +45,7 @@ test('current departments reflect stage and outstanding loan', () => {
   assert.deepEqual(currentDepartments('BANK_LOAN_DONE', true), ['BANK']);
   assert.deepEqual(currentResponsibleRoles('GENERATION_METER_ON', false), ['AH', 'AE']);
   assert.deepEqual(currentResponsibleRoles('SUBSIDY_IN_PROCESS', false), ['AH', 'AE']);
-  assert.deepEqual(currentResponsibleRoles('SUBSIDY_DONE', true), ['BH', 'BE']);
+  assert.deepEqual(currentResponsibleRoles('SUBSIDY_DONE', true), ['BH', 'DISCOM', 'BE']);
   assert.deepEqual(currentDepartments('SUBSIDY_DONE', false), []);
 });
 
@@ -100,7 +100,7 @@ test('case visibility restricts executives to their own assignments and relevant
 });
 
 test('visible stages follow role-based case visibility', () => {
-  for (const role of ['BE', 'OH', 'OE', 'VDR', 'DISCOM']) {
+  for (const role of ['BE', 'OH', 'OE', 'VDR']) {
     const scope = caseVisibility(role, 'user-1');
     assert.deepEqual(visibleCaseStages(role, 'user-1').slice().sort(), scope.status.$in.filter(stage => stage !== 'BANK_LOAN').slice().sort());
   }
@@ -125,7 +125,7 @@ test('assignment checks use the specific role and acting user', () => {
 
 test('available next stages respect role, assignment and outstanding loan', () => {
   assert.deepEqual(availableTransitions('ADMIN_REVIEW', 'AE', false, false), []);
-  assert.deepEqual(availableTransitions('ADMIN_REVIEW', 'AE', true, false), ['LOGIN_DONE', 'NAME_CHANGE']);
+  assert.deepEqual(availableTransitions('ADMIN_REVIEW', 'AE', true, false), ['LOGIN_DONE', 'NAME_CHANGE', 'NAME_CORRECTION']);
   assert.deepEqual(availableTransitions('SUBSIDY_DONE', 'BE', true, false), []);
   assert.deepEqual(availableTransitions('SUBSIDY_DONE', 'BE', true, true), ['DISBURSEMENT_SUBMITTED']);
 });
@@ -194,4 +194,15 @@ test('post-subsidy bank submission requires an outstanding loan', () => {
   assert.doesNotThrow(() => validateTransition({ from: 'BANK_LOAN_DONE', to: 'DOCUMENT_SUBMITTED_TO_BANK', role: 'BE', assigned: true }));
   assert.throws(() => validateTransition(submission));
   assert.doesNotThrow(() => validateTransition({ ...submission, hasOutstandingLoan: true }));
+});
+
+test('BH and DISCOM have equivalent case visibility and workflow transitions', () => {
+  assert.deepEqual(caseVisibility('BH', 'one'), caseVisibility('DISCOM', 'two'));
+  assert.deepEqual(caseReadVisibility('BH', 'one'), caseReadVisibility('DISCOM', 'two'));
+  assert.deepEqual(visibleCaseStages('BH', 'one'), visibleCaseStages('DISCOM', 'two'));
+  for (const status of ['NAME_CHANGE', 'DCR_DONE', 'NET_METERING_IN_PROCESS', 'NET_METERING_DONE', 'GENERATION_METER_INSTALLED', 'INSPECTION_DONE', 'DISBURSEMENT_SUBMITTED', 'SUBSIDY_DONE']) {
+    assert.deepEqual(availableTransitions(status, 'BH', true, true), availableTransitions(status, 'DISCOM', true, true));
+  }
+  assert.doesNotThrow(() => validateTransition({from: 'NAME_CHANGE', to: 'NAME_MODIFICATION_DONE', role: 'BH', assigned: false}));
+  assert.doesNotThrow(() => validateTransition({from: 'DISBURSEMENT_SUBMITTED', to: 'DISBURSEMENT_DONE', role: 'DISCOM', assigned: false}));
 });

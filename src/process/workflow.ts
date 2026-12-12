@@ -1,7 +1,7 @@
 import type { ProcessRole } from './roles.js';
 
 export const STATUSES = [
-  'ADMIN_REVIEW', 'LOGIN_DONE', 'NAME_CHANGE', 'NAME_MODIFICATION_DONE', 'BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK',
+  'ADMIN_REVIEW', 'LOGIN_DONE', 'NAME_CHANGE', 'NAME_CHANGE_IN_PROCESS', 'NAME_CORRECTION', 'NAME_CORRECTION_IN_PROCESS', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK',
   'DISBURSEMENT_SUBMITTED', 'DISBURSEMENT_REJECTED', 'DISBURSEMENT_DONE', 'SEND_TO_VENDOR',
   'MATERIAL_NOT_AVAILABLE', 'MATERIAL_DISPATCHED', 'INSTALLATION_HOLD',
   'INSTALLATION_IN_PROCESS', 'INSTALLATION_DONE', 'DCR_DONE',
@@ -15,12 +15,20 @@ type Rule = { from: ProcessStatus[]; to: ProcessStatus; roles: ProcessRole[] };
 const rules: Rule[] = [
   { from: ['ADMIN_REVIEW'], to: 'LOGIN_DONE', roles: ['AH', 'AE'] },
   { from: ['ADMIN_REVIEW', 'LOGIN_DONE'], to: 'NAME_CHANGE', roles: ['AH', 'AE'] },
-  { from: ['NAME_CHANGE'], to: 'NAME_MODIFICATION_DONE', roles: ['DISCOM'] },
-  { from: ['LOGIN_DONE', 'NAME_MODIFICATION_DONE', 'BANK_LOAN'], to: 'BANK_LOAN_DONE', roles: ['AH', 'AE'] },
+  { from: ['ADMIN_REVIEW', 'LOGIN_DONE'], to: 'NAME_CORRECTION', roles: ['AH', 'AE'] },
+  { from: ['NAME_MODIFICATION_DONE'], to: 'NAME_CHANGE', roles: ['AH', 'AE', 'BH', 'DISCOM'] },
+  { from: ['NAME_CORRECTION_DONE'], to: 'NAME_CORRECTION', roles: ['AH', 'AE', 'BH', 'DISCOM'] },
+  { from: ['NAME_CHANGE'], to: 'NAME_CHANGE_IN_PROCESS', roles: ['BE'] },
+  { from: ['NAME_CORRECTION'], to: 'NAME_CORRECTION_IN_PROCESS', roles: ['BE'] },
+  { from: ['NAME_CHANGE'], to: 'NAME_MODIFICATION_DONE', roles: ['DISCOM', 'BH'] },
+  { from: ['NAME_CHANGE_IN_PROCESS'], to: 'NAME_MODIFICATION_DONE', roles: ['BE', 'DISCOM', 'BH'] },
+  { from: ['NAME_CORRECTION'], to: 'NAME_CORRECTION_DONE', roles: ['DISCOM', 'BH'] },
+  { from: ['NAME_CORRECTION_IN_PROCESS'], to: 'NAME_CORRECTION_DONE', roles: ['BE', 'DISCOM', 'BH'] },
+  { from: ['LOGIN_DONE', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'BANK_LOAN'], to: 'BANK_LOAN_DONE', roles: ['AH', 'AE'] },
   { from: ['BANK_LOAN_DONE'], to: 'DOCUMENT_SUBMITTED_TO_BANK', roles: ['BE'] },
   { from: ['DOCUMENT_SUBMITTED_TO_BANK', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'], to: 'DISBURSEMENT_SUBMITTED', roles: ['BE'] },
-  { from: ['DISBURSEMENT_SUBMITTED'], to: 'DISBURSEMENT_DONE', roles: ['BH'] },
-  { from: ['DISBURSEMENT_SUBMITTED'], to: 'DISBURSEMENT_REJECTED', roles: ['BH'] },
+  { from: ['DISBURSEMENT_SUBMITTED'], to: 'DISBURSEMENT_DONE', roles: ['BH', 'DISCOM'] },
+  { from: ['DISBURSEMENT_SUBMITTED'], to: 'DISBURSEMENT_REJECTED', roles: ['BH', 'DISCOM'] },
   { from: ['DISBURSEMENT_DONE'], to: 'SEND_TO_VENDOR', roles: ['OH'] },
   { from: ['SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'], to: 'MATERIAL_NOT_AVAILABLE', roles: ['VDR'] },
   { from: ['SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'], to: 'MATERIAL_DISPATCHED', roles: ['VDR'] },
@@ -28,12 +36,12 @@ const rules: Rule[] = [
   { from: ['MATERIAL_DISPATCHED', 'INSTALLATION_HOLD'], to: 'INSTALLATION_IN_PROCESS', roles: ['OE', 'OH'] },
   { from: ['MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS'], to: 'INSTALLATION_DONE', roles: ['OE', 'OH'] },
   { from: ['INSTALLATION_DONE'], to: 'DCR_DONE', roles: ['VDR'] },
-  { from: ['DCR_DONE'], to: 'NET_METERING_IN_PROCESS', roles: ['DISCOM'] },
-  { from: ['NET_METERING_IN_PROCESS'], to: 'NET_METERING_DONE', roles: ['DISCOM'] },
-  { from: ['NET_METERING_DONE'], to: 'GENERATION_METER_SENT_TO_OH', roles: ['DISCOM'] },
+  { from: ['DCR_DONE'], to: 'NET_METERING_IN_PROCESS', roles: ['DISCOM', 'BH'] },
+  { from: ['NET_METERING_IN_PROCESS'], to: 'NET_METERING_DONE', roles: ['DISCOM', 'BH'] },
+  { from: ['NET_METERING_DONE'], to: 'GENERATION_METER_SENT_TO_OH', roles: ['DISCOM', 'BH'] },
   { from: ['GENERATION_METER_SENT_TO_OH'], to: 'GENERATION_METER_INSTALLED', roles: ['OH'] },
-  { from: ['GENERATION_METER_INSTALLED'], to: 'INSPECTION_DONE', roles: ['DISCOM'] },
-  { from: ['INSPECTION_DONE'], to: 'GENERATION_METER_ON', roles: ['DISCOM'] },
+  { from: ['GENERATION_METER_INSTALLED'], to: 'INSPECTION_DONE', roles: ['DISCOM', 'BH'] },
+  { from: ['INSPECTION_DONE'], to: 'GENERATION_METER_ON', roles: ['DISCOM', 'BH'] },
   { from: ['GENERATION_METER_ON'], to: 'SENT_FOR_SUBSIDY', roles: ['AH', 'AE'] },
   { from: ['SENT_FOR_SUBSIDY'], to: 'SUBSIDY_IN_PROCESS', roles: ['AH', 'AE'] },
   { from: ['SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS'], to: 'SUBSIDY_DONE', roles: ['AH', 'AE'] }
@@ -77,6 +85,7 @@ export function validateTransition(input: TransitionInput): void {
       throw new Error('A UTR, loan amount and valid disbursement amount are required');
     }
   }
+  if (((input.from === 'NAME_MODIFICATION_DONE' && input.to === 'NAME_CHANGE') || (input.from === 'NAME_CORRECTION_DONE' && input.to === 'NAME_CORRECTION')) && !input.remark?.trim()) throw new Error('A remark is required when returning a name request');
   if (input.to === 'MATERIAL_NOT_AVAILABLE' && !input.remark?.trim()) throw new Error('A dispatch remark is required');
   if (input.to === 'INSTALLATION_HOLD' && !input.remark?.trim()) throw new Error('A hold reason is required');
   if (input.to === 'DISBURSEMENT_REJECTED' && !input.remark?.trim()) throw new Error('A rejection reason is required');

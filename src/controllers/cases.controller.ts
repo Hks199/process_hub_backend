@@ -1,3 +1,4 @@
+import { PROCESS_ROLE_LABELS } from '../process/roles.js';
 import type { RequestHandler } from 'express';
 import { Types } from 'mongoose';
 import { CustomerDocumentModel } from '../models/customer-document.model.js';
@@ -135,7 +136,7 @@ export const getApiCasesByid: RequestHandler = async (req, res) => {
   await item.populate({ path: 'customer', model: item.customerSource === 'PROCESS' ? ProcessCustomerModel : CustomerModel, select: customerFields });
   await item.populate(['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor', 'selectedVendor'].map(path => ({ path, select: 'name role' })));
   await item.populate('history.actor', 'name role');
-  if (['MD', 'PC', 'AH', 'BH', 'BE', 'VDR'].includes(user.role)) await item.populate(['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: 'name role' })));
+  if (['MD', 'PC', 'AH', 'BH', 'DISCOM', 'BE', 'VDR'].includes(user.role)) await item.populate(['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: 'name role' })));
   const result = await resolveActivityNames(caseResponse(item, user));
   res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: availableTransitions(item.status as ProcessStatus, user.role, assigned, outstanding).filter(status => status !== 'BANK_LOAN_DONE' || item.status === 'BANK_LOAN' || readiness?.ready) });
 };
@@ -143,7 +144,7 @@ export const getApiCasesByid: RequestHandler = async (req, res) => {
 export const postApiCasesByidReview: RequestHandler = async (req, res) => {
   const reviewer = actor(req); requireRole(reviewer, 'MD', 'PC', 'AH', 'BH'); const item = await getCase(req);
   const documentId = req.body?.documentId ? id(req.body.documentId) : undefined;
-  if (reviewer.role === 'BH') {
+  if (reviewer.role === 'BH' || reviewer.role === 'DISCOM') {
     if (!documentId || item.status !== 'BANK_LOAN_DONE') fail(400, 'Bank approval review is available at Online Bank Loan Form Filled');
     const document = item.documents.find(d => d._id.toString() === documentId && d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && ['CLEAN', 'NOT_SCANNED'].includes(d.scanStatus ?? '') && d.key);
     if (!document) fail(404, 'Current approval letter PDF not found');
@@ -179,8 +180,9 @@ export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
   const rule = targetRoles[target]; if (!rule) return fail(400, 'Invalid assignment role');
   requireRole(user, 'MD', 'PC', ...rule.roles);
   if (target === 'AE' && !item.adminReview?.customerVerified) fail(400, 'Verify the customer details before assigning an admin executive');
-  if (target === 'BE' && !bankApprovalVerified(item)) fail(400, 'BH must verify the current Digital Approval Letter And Quotation before assigning a bank executive');
-  if (target === 'BE' && !['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status)) fail(400, 'Bank assignment is not available at this stage');
+  const nameAssignment = ['NAME_CHANGE', 'NAME_CORRECTION', 'NAME_CHANGE_IN_PROCESS', 'NAME_CORRECTION_IN_PROCESS'].includes(item.status);
+  if (target === 'BE' && !nameAssignment && !bankApprovalVerified(item)) fail(400, 'BH must verify the current Digital Approval Letter And Quotation before assigning a BANK and DISCOM Executive');
+  if (target === 'BE' && !nameAssignment && !['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status)) fail(400, 'Bank assignment is not available at this stage');
   if (target === 'OE' && !['MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS'].includes(item.status)) fail(400, 'Assign an operation executive after material dispatch');
   if (target === 'VDR' && (!['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(item.status) || verifiedPaise(item.disbursements) <= 0)) fail(400, 'Vendor assignment requires a verified disbursement');
   const assignee = await ProcessUserModel.findOne({ _id: userId, role: target as ProcessRole, isActive: true }).select('name').lean();
@@ -192,13 +194,13 @@ export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
   const previousUser = before ? await ProcessUserModel.findById(before).select('name').lean() : null;
   item.set(rule.field, new Types.ObjectId(userId));
   item.history.push({ kind: 'ASSIGNMENT', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, at: new Date(), remark: reason, before: { role: target, userId: before, userName: before ? previousUser?.name || 'Unknown user' : 'Unassigned' }, after: { role: target, userId, userName: assignee.name } });
-  notifyCase(item, `Case assigned to ${target}`, undefined, new Types.ObjectId(userId));
+  notifyCase(item, `Case assigned to ${PROCESS_ROLE_LABELS[target as ProcessRole]}`, undefined, new Types.ObjectId(userId));
   await item.save(); res.json(caseResponse(item, actor(req)));
 };
 
 export const getBankLoanVendors: RequestHandler = async (req, res) => {
   requireRole(actor(req), 'MD', 'PC', 'AH', 'AE');
   const item = await getCase(req);
-  if (!['LOGIN_DONE', 'NAME_MODIFICATION_DONE', 'BANK_LOAN'].includes(item.status)) fail(400, 'Vendor selection is unavailable at this stage');
+  if (!['LOGIN_DONE', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'BANK_LOAN'].includes(item.status)) fail(400, 'Vendor selection is unavailable at this stage');
   res.json(await ProcessUserModel.find({ role: 'VDR', isActive: true }).select('name').sort({ name: 1 }).lean());
 };

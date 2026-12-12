@@ -47,7 +47,7 @@ try {
   assert.equal(executivePage.items.length, 1);
   assert.equal(executivePage.items[0]._id, item._id);
   const assigned = await request(path, { token: aeToken });
-  assert.deepEqual(assigned.availableTransitions, ['LOGIN_DONE', 'NAME_CHANGE']);
+  assert.deepEqual(assigned.availableTransitions, ['LOGIN_DONE', 'NAME_CHANGE', 'NAME_CORRECTION']);
   await request(`${path}/transition`, { token: aeToken, method: 'POST', body: { status: 'BANK_LOAN' }, expected: 400 });
   await request(`${path}/transition`, { token: aeToken, method: 'POST', body: { status: 'LOGIN_DONE' } });
   await request('/api/logout', { token: aeToken, method: 'POST', expected: 204 });

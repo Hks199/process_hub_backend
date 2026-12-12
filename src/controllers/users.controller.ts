@@ -9,7 +9,7 @@ import { actor,fail,id,requireRole,text } from './api.shared.js';
 
 export const getApiUsers: RequestHandler = async (req, res) => {
   requireRole(actor(req), 'MD', 'PC', 'AH', 'BH', 'OH');
-  const roles: ProcessRole[] = actor(req).role === 'AH' ? ['AE'] : actor(req).role === 'BH' ? ['BE'] : actor(req).role === 'OH' ? ['OE', 'VDR'] : [...PROCESS_ROLES];
+  const roles: ProcessRole[] = actor(req).role === 'AH' ? ['AE'] : ['BH', 'DISCOM'].includes(actor(req).role) ? ['BE'] : actor(req).role === 'OH' ? ['OE', 'VDR'] : [...PROCESS_ROLES];
   const fields = actor(req).role === 'MD' ? 'name email role isActive isRoot mobile employeeId' : 'name email role isActive isRoot';
   res.json(await ProcessUserModel.find({ role: { $in: roles }, ...(actor(req).role === 'MD' ? {} : { isActive: true }) }).select(fields).sort({ name: 1 }).lean());
 };
