@@ -28,6 +28,11 @@ try {
   if(path.endsWith('/available-actions'))assert.deepEqual(a.data.availableTransitions,b.data.availableTransitions);
   if(path==='/api/users')assert.deepEqual(a.data.map(x=>x.role),b.data.map(x=>x.role));
  }
+ const bhPage=await request('/api/cases/page',bh),discomPage=await request('/api/cases/page',discom);
+ assert.deepEqual(bhPage.data.overviewStages,discomPage.data.overviewStages);
+ assert.ok(bhPage.data.visibleStages.includes('ADMIN_REVIEW'));
+ assert.ok(!bhPage.data.overviewStages.includes('ADMIN_REVIEW'));
+ assert.ok(bhPage.data.overviewStages.includes('NAME_CORRECTION'));
  const first=await request('/api/notifications',bh),second=await request('/api/notifications',discom);
  assert.equal(first.status,200);assert.equal(second.status,200);assert.equal(first.data.unreadCount,2);assert.equal(second.data.unreadCount,2);
  const notice=first.data.items.find(x=>x.message==='Bank notice');assert.ok(notice);

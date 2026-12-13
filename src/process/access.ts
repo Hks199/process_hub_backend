@@ -1,5 +1,6 @@
 import type { ProcessRole } from './roles.js';
-import { STATUSES, type ProcessStatus } from './workflow.js';
+import { STATUSES, availableTransitions, type ProcessStatus } from './workflow.js';
+import { currentResponsibleRoles } from './tasks.js';
 
 /** Database filter applied before returning or changing a case. */
 export function caseVisibility(role: ProcessRole, userId: string): Record<string, unknown> {
@@ -25,6 +26,13 @@ export function visibleCaseStages(role: ProcessRole, userId: string): ProcessSta
   const scope = caseReadVisibility(role, userId);
   const status = scope.status as { $in?: ProcessStatus[] } | undefined;
   return STATUSES.filter(stage => stage !== 'BANK_LOAN' && (!status?.$in || status.$in.includes(stage)));
+}
+
+/** Workflow overview shows stages owned by the role or where the role can act. */
+export function overviewCaseStages(role: ProcessRole, userId: string): ProcessStatus[] {
+  const visible = visibleCaseStages(role, userId);
+  if (role === 'MD' || role === 'PC') return visible;
+  return visible.filter(stage => (stage === 'BANK_LOAN_DONE' && (role === 'AH' || role === 'AE')) || currentResponsibleRoles(stage, true).includes(role) || availableTransitions(stage, role, true, true).length > 0);
 }
 
 type Reference = { toString(): string } | null | undefined;

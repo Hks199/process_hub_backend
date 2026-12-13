@@ -107,7 +107,7 @@ export const putApiCasesByidDocumentsBytypeLink: RequestHandler = async (req, re
 export const putApiCasesByidDocumentsBytypeContent: RequestHandler = async (req, res) => {
   const user = actor(req); requireRole(user, 'MD', 'PC', 'AH', 'AE');
   const item = await getCase(req), type = documentType(req.params.type), mimeType = req.get('content-type') ?? '', data = req.body;
-  if (type === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && (!['LOGIN_DONE', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'BANK_LOAN', 'BANK_LOAN_DONE'].includes(item.status) || mimeType !== 'application/pdf')) fail(400, 'Upload a PDF before or at Online Bank Loan Form Filled');
+  if (type === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && (!['LOGIN_DONE', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'BANK_LOAN', 'BANK_LOAN_DONE'].includes(item.status) || mimeType !== 'application/pdf')) fail(400, 'Upload a PDF before or at Bank Loan Online Done');
   if (!bucket || !process.env.AWS_REGION) fail(503, 'File storage is not configured');
   if (!Buffer.isBuffer(data) || !data.length) fail(400, 'A file is required');
   if (!matchesFileSignature(data, mimeType)) fail(400, 'File content does not match its declared type');

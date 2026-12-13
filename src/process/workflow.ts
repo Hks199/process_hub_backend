@@ -14,8 +14,8 @@ export type ProcessStatus = typeof STATUSES[number];
 type Rule = { from: ProcessStatus[]; to: ProcessStatus; roles: ProcessRole[] };
 const rules: Rule[] = [
   { from: ['ADMIN_REVIEW'], to: 'LOGIN_DONE', roles: ['AH', 'AE'] },
-  { from: ['ADMIN_REVIEW', 'LOGIN_DONE'], to: 'NAME_CHANGE', roles: ['AH', 'AE'] },
-  { from: ['ADMIN_REVIEW', 'LOGIN_DONE'], to: 'NAME_CORRECTION', roles: ['AH', 'AE'] },
+  { from: ['ADMIN_REVIEW'], to: 'NAME_CHANGE', roles: ['AH', 'AE'] },
+  { from: ['ADMIN_REVIEW'], to: 'NAME_CORRECTION', roles: ['AH', 'AE'] },
   { from: ['NAME_MODIFICATION_DONE'], to: 'NAME_CHANGE', roles: ['AH', 'AE', 'BH', 'DISCOM'] },
   { from: ['NAME_CORRECTION_DONE'], to: 'NAME_CORRECTION', roles: ['AH', 'AE', 'BH', 'DISCOM'] },
   { from: ['NAME_CHANGE'], to: 'NAME_CHANGE_IN_PROCESS', roles: ['BE'] },

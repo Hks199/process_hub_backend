@@ -101,7 +101,22 @@ try {
   assert.equal((await request(`${adminPath}/assign`, ah, { role: 'AE', userId: users.AE.id })).status, 400);
   assert.equal((await request(`${adminPath}/review`, ah, { customerVerified: true })).status, 200);
   assert.equal((await request(`${adminPath}/assign`, ah, { role: 'AE', userId: users.AE.id })).status, 200);
+  for (const token of [ah, ae]) {
+    const before = await request(`${adminPath}/available-actions`, token);
+    assert.deepEqual(before.data.availableTransitions, ['LOGIN_DONE', 'NAME_CHANGE', 'NAME_CORRECTION']);
+  }
   assert.equal((await transition(adminCase.id, ae, { status: 'LOGIN_DONE' })).status, 200);
+  for (const token of [ah, ae]) {
+    const detail = await request(adminPath, token);
+    const actions = await request(`${adminPath}/available-actions`, token);
+    assert.equal(detail.data.documentReadiness.ready, false);
+    assert.deepEqual(detail.data.availableTransitions, ['BANK_LOAN_DONE']);
+    assert.deepEqual(actions.data.availableTransitions, ['BANK_LOAN_DONE']);
+    assert.equal((await transition(adminCase.id, token, { status: 'NAME_CHANGE' })).status, 400);
+    assert.equal((await transition(adminCase.id, token, { status: 'NAME_CORRECTION' })).status, 400);
+    const page = await request('/api/cases/page', token);
+    assert.ok(page.data.overviewStages.includes('BANK_LOAN_DONE'));
+  }
   assert.equal((await transition(adminCase.id, ae, { status: 'BANK_LOAN_DONE' })).status, 400);
   for (const type of ['AADHAAR_FRONT', 'AADHAAR_BACK', 'PAN', 'BANK_PASSBOOK', 'ELECTRICITY_BILL', 'ROOF_PHOTO']) assert.equal((await request(`${adminPath}/documents/${type}/link`, ah, { url: `https://drive.google.com/open?id=${type}` }, 'PUT')).status, 200);
   const docs = await request(`${adminPath}/documents`, ah);

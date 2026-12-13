@@ -4,7 +4,7 @@ import { Types } from 'mongoose';
 import { CustomerDocumentModel } from '../models/customer-document.model.js';
 import { CustomerModel } from '../models/customer.model.js';
 import { ProcessCustomerModel } from '../models/process-customer.model.js';
-import { caseReadVisibility,isAssigned,visibleCaseStages } from '../process/access.js';
+import { caseReadVisibility,isAssigned,visibleCaseStages,overviewCaseStages } from '../process/access.js';
 import { toPaise,verifiedPaise } from '../process/money.js';
 import { decodeCaseCursor,encodeCaseCursor } from '../process/pagination.js';
 import { ProcessCaseModel } from '../process/process-case.model.js';
@@ -81,7 +81,7 @@ export const getApiCasesPage: RequestHandler = async (req, res) => {
   await Promise.all([populateCustomers(items), ProcessCaseModel.populate(items, { path: 'assignedAE', select: 'name' })]);
   const last = items[items.length - 1];
   const nextCursor = hasMore && last?.updatedAt ? encodeCaseCursor(last.updatedAt, last._id) : null;
-  res.json({ items, nextCursor, total, stageCounts, visibleStages: visibleCaseStages(actor(req).role, actor(req).id) });
+  res.json({ items, nextCursor, total, stageCounts, visibleStages: visibleCaseStages(actor(req).role, actor(req).id), overviewStages: overviewCaseStages(actor(req).role, actor(req).id) });
 };
 
 export const getCaseStates: RequestHandler = async (req, res) => {
@@ -138,14 +138,14 @@ export const getApiCasesByid: RequestHandler = async (req, res) => {
   await item.populate('history.actor', 'name role');
   if (['MD', 'PC', 'AH', 'BH', 'DISCOM', 'BE', 'VDR'].includes(user.role)) await item.populate(['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: 'name role' })));
   const result = await resolveActivityNames(caseResponse(item, user));
-  res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: availableTransitions(item.status as ProcessStatus, user.role, assigned, outstanding).filter(status => status !== 'BANK_LOAN_DONE' || item.status === 'BANK_LOAN' || readiness?.ready) });
+  res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: availableTransitions(item.status as ProcessStatus, user.role, assigned, outstanding) });
 };
 
 export const postApiCasesByidReview: RequestHandler = async (req, res) => {
   const reviewer = actor(req); requireRole(reviewer, 'MD', 'PC', 'AH', 'BH'); const item = await getCase(req);
   const documentId = req.body?.documentId ? id(req.body.documentId) : undefined;
   if (reviewer.role === 'BH' || reviewer.role === 'DISCOM') {
-    if (!documentId || item.status !== 'BANK_LOAN_DONE') fail(400, 'Bank approval review is available at Online Bank Loan Form Filled');
+    if (!documentId || item.status !== 'BANK_LOAN_DONE') fail(400, 'Bank approval review is available at Bank Loan Online Done');
     const document = item.documents.find(d => d._id.toString() === documentId && d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && ['CLEAN', 'NOT_SCANNED'].includes(d.scanStatus ?? '') && d.key);
     if (!document) fail(404, 'Current approval letter PDF not found');
     const decision = text(req.body?.decision, 20);

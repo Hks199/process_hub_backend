@@ -72,7 +72,7 @@ export const transitionCase: RequestHandler = async (req, res) => {
   let selectedBankVendor: { _id: Types.ObjectId; name: string } | null = null;
   if (to === 'BANK_LOAN_DONE') {
     const document = item.documents.find(d => d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && ['CLEAN', 'NOT_SCANNED'].includes(d.scanStatus ?? '') && d.key);
-    if (!document) fail(400, 'Upload the Digital Approval Letter And Quoatation PDF before marking Online Bank Loan Form Filled');
+    if (!document) fail(400, 'Upload the Digital Approval Letter And Quoatation PDF before marking Bank Loan Online Done');
     if (!Types.ObjectId.isValid(req.body?.vendorId)) fail(400, 'Choose an active vendor');
     selectedBankVendor = await ProcessUserModel.findOne({ _id: req.body.vendorId, role: 'VDR', isActive: true }).select('name').lean();
     if (!selectedBankVendor) fail(400, 'Choose an active vendor');

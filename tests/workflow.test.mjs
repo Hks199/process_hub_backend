@@ -59,7 +59,7 @@ test('login identifiers are normalized and invalid selectors are rejected', () =
 });
 import { availableTransitions, validateTransition } from '../dist/process/workflow.js';
 import { canManageDynamicValues } from '../dist/process/roles.js';
-import { caseReadVisibility, caseVisibility, isAssigned, visibleCaseStages } from '../dist/process/access.js';
+import { caseReadVisibility, caseVisibility, isAssigned, visibleCaseStages, overviewCaseStages } from '../dist/process/access.js';
 import { validNewPassword } from '../dist/process/password.js';
 import { decodeCaseCursor, encodeCaseCursor } from '../dist/process/pagination.js';
 import { toPaise, verifiedPaise } from '../dist/process/money.js';
@@ -112,6 +112,29 @@ test('visible stages follow role-based case visibility', () => {
   assert.deepEqual(caseReadVisibility('BE', 'user-1'), caseVisibility('BE', 'user-1'));
   assert.ok(!visibleCaseStages('OH', 'user-1').includes('BANK_LOAN_DONE'));
   assert.ok(!visibleCaseStages('BE', 'user-1').includes('INSTALLATION_DONE'));
+});
+
+test('workflow overview stages follow role responsibilities while preserving case visibility', () => {
+  for (const role of ['MD', 'PC']) assert.deepEqual(overviewCaseStages(role, 'user'), visibleCaseStages(role, 'user'));
+  assert.ok(overviewCaseStages('AH', 'user').includes('ADMIN_REVIEW'));
+  assert.ok(!overviewCaseStages('AH', 'user').includes('MATERIAL_DISPATCHED'));
+  assert.ok(overviewCaseStages('AE', 'user').includes('NAME_MODIFICATION_DONE'));
+  for (const role of ['AH', 'AE']) {
+    assert.ok(overviewCaseStages(role, 'user').includes('BANK_LOAN_DONE'));
+    assert.deepEqual(availableTransitions('ADMIN_REVIEW', role, true, false), ['LOGIN_DONE', 'NAME_CHANGE', 'NAME_CORRECTION']);
+    assert.deepEqual(availableTransitions('LOGIN_DONE', role, true, false), ['BANK_LOAN_DONE']);
+  }
+  assert.ok(!overviewCaseStages('AE', 'user').includes('DCR_DONE'));
+  assert.deepEqual(overviewCaseStages('BH', 'user'), overviewCaseStages('DISCOM', 'user'));
+  assert.ok(overviewCaseStages('BH', 'user').includes('NAME_CORRECTION'));
+  assert.ok(overviewCaseStages('BH', 'user').includes('DISBURSEMENT_SUBMITTED'));
+  assert.ok(!overviewCaseStages('BH', 'user').includes('ADMIN_REVIEW'));
+  assert.ok(overviewCaseStages('BE', 'user').includes('NAME_CORRECTION_IN_PROCESS'));
+  assert.ok(!overviewCaseStages('BE', 'user').includes('DCR_DONE'));
+  for (const role of ['AH', 'AE', 'BH', 'DISCOM', 'BE', 'OH', 'OE', 'VDR']) {
+    assert.ok(overviewCaseStages(role, 'user').every(stage => visibleCaseStages(role, 'user').includes(stage)));
+    assert.ok(overviewCaseStages(role, 'user').length > 0);
+  }
 });
 
 test('assignment checks use the specific role and acting user', () => {
