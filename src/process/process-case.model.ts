@@ -15,6 +15,8 @@ const processCaseSchema = new Schema({
   }],
   status: { type: String, enum: STATUSES, required: true, default: 'ADMIN_REVIEW', index: true },
   assignedAE: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
+  assignedCP: { type: Schema.Types.ObjectId, ref: 'ProcessUser', index: true },
+  assignedRM: { type: Schema.Types.ObjectId, ref: 'ProcessUser', index: true },
   assignedBE: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   assignedOE: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   selectedVendor: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },

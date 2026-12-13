@@ -10,7 +10,7 @@ import { actor,fail,getCase,id } from './api.shared.js';
 export const getApiNotifications: RequestHandler = async (req, res) => {
   const user = actor(req);
   const scope = caseVisibility(user.role, user.id);
-  for (const key of ['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor']) if (typeof scope[key] === 'string') scope[key] = new Types.ObjectId(scope[key] as string);
+  for (const key of ['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor', 'assignedCP', 'assignedRM']) if (typeof scope[key] === 'string') scope[key] = new Types.ObjectId(scope[key] as string);
   const userId = new Types.ObjectId(user.id);
   const rows = await ProcessCaseModel.aggregate([
     { $match: scope }, { $unwind: '$notifications' },

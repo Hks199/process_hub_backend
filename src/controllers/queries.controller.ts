@@ -15,14 +15,14 @@ const validText = (value:unknown, max:number, name:string) => {
   return value.trim();
 };
 async function visibleCase(caseId:string, user:{id:string;role:ProcessRole}) {
-  const item = await ProcessCaseModel.findOne({ _id:caseId, ...caseReadVisibility(user.role,user.id) }).select('customer customerSource assignedVendor status').lean();
+  const item = await ProcessCaseModel.findOne({ _id:caseId, ...caseReadVisibility(user.role,user.id) }).select('customer customerSource assignedVendor assignedCP assignedRM status').lean();
   if (!item) fail(404, 'Customer case not found');
   return item;
 }
 export async function queryScope(user:{id:string;role:ProcessRole}):Promise<Record<string,unknown>> {
   const userId = new Types.ObjectId(user.id);
   const scope:Record<string,unknown> = { $or:[{creator:userId},{recipient:userId}] };
-  if (user.role === 'VDR') scope.caseId = { $in: await ProcessCaseModel.distinct('_id', caseReadVisibility(user.role,user.id)) };
+  if (['VDR', 'CP', 'RM'].includes(user.role)) scope.caseId = { $in: await ProcessCaseModel.distinct('_id', caseReadVisibility(user.role,user.id)) };
   return scope;
 }
 async function getThread(queryId:string, user:{id:string;role:ProcessRole}) {
@@ -52,11 +52,16 @@ export const getRecipients:RequestHandler = async(req,res) => {
   if (typeof role !== 'string' || !PROCESS_ROLES.includes(role as ProcessRole)) fail(400,'Select a valid role');
   const item=await visibleCase(caseId,user);
   let vendorFilter:Record<string,unknown>={};
+  if (role === 'CP' || role === 'RM') {
+    const assigned = role === 'CP' ? item.assignedCP : item.assignedRM;
+    if (!assigned) return res.json([]);
+    vendorFilter = { _id: assigned };
+  }
   if (role==='VDR') {
     if (!item.assignedVendor || !await ProcessCaseModel.exists({ _id:item._id, ...caseReadVisibility('VDR',item.assignedVendor.toString()) })) return res.json([]);
     vendorFilter={_id:item.assignedVendor};
   }
-  const people=await ProcessUserModel.find({role: role as ProcessRole,isActive:true,...vendorFilter,...(role==='VDR'?{}:{_id:{$ne:new Types.ObjectId(user.id)}})}).select('name role').sort({name:1,_id:1}).lean();
+  const people=await ProcessUserModel.find({role: role as ProcessRole,isActive:true,...vendorFilter,...(['VDR','CP','RM'].includes(role)?{}:{_id:{$ne:new Types.ObjectId(user.id)}})}).select('name role').sort({name:1,_id:1}).lean();
   res.json(people.filter(person=>person._id.toString()!==user.id));
 };
 export const listQueries:RequestHandler = async(req,res) => {
@@ -74,7 +79,7 @@ export const createQuery:RequestHandler = async(req,res) => {
   const item=await visibleCase(caseId,user);
   const target=await ProcessUserModel.findOne({_id:recipientId,isActive:true}).select('name role').lean();
   if (!target) fail(400,'Choose an active team member');
-  if (target.role==='VDR' && !await ProcessCaseModel.exists({_id:item._id,...caseReadVisibility('VDR',target._id.toString())})) fail(403,'The vendor cannot access this customer');
+  if (['VDR','CP','RM'].includes(target.role) && !await ProcessCaseModel.exists({_id:item._id,...caseReadVisibility(target.role,target._id.toString())})) fail(403,'The vendor cannot access this customer');
   const customer=item.customerSource==='PROCESS'?await ProcessCustomerModel.findById(item.customer).select('customerName customerCode').lean():await CustomerModel.findById(item.customer).select('customerName customerCode').lean();
   if (!customer?.customerName) fail(400,'Customer details are unavailable');
   const now=new Date();const thread=await CustomerQueryModel.create({caseId:item._id,customerName:customer.customerName,customerCode:customer.customerCode||'',subject,creator:new Types.ObjectId(user.id),creatorName:user.name,creatorRole:user.role,recipient:target._id,recipientName:target.name,recipientRole:target.role,lastMessageAt:now,lastMessage:message,messages:[{sender:new Types.ObjectId(user.id),senderName:user.name,senderRole:user.role,recipient:target._id,text:message,createdAt:now}]});
@@ -87,7 +92,7 @@ export const replyQuery:RequestHandler = async(req,res) => {
   const target=query.creator.toString()===user.id?query.recipient:query.creator;
   const other = await ProcessUserModel.findOne({_id:target,isActive:true}).select('role').lean();
   if (!other) fail(400,'The other participant is no longer active');
-  if (other.role==='VDR' && !await ProcessCaseModel.exists({_id:query.caseId,...caseReadVisibility('VDR',target.toString())})) fail(400,'The vendor no longer has access to this customer');
+  if (['VDR','CP','RM'].includes(other.role) && !await ProcessCaseModel.exists({_id:query.caseId,...caseReadVisibility(other.role,target.toString())})) fail(400,'The vendor no longer has access to this customer');
   const now=new Date();
   const updated=await CustomerQueryModel.findOneAndUpdate({_id:query._id,...await queryScope(user),'messages.999':{$exists:false}},{$push:{messages:{sender:new Types.ObjectId(user.id),senderName:user.name,senderRole:user.role,recipient:target,text:message,createdAt:now}},$set:{lastMessage:message,lastMessageAt:now}},{new:true,runValidators:true}).lean();
   if (!updated) fail(409,'The query changed; refresh and retry');res.status(201).json(updated);

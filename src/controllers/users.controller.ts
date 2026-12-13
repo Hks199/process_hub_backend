@@ -1,3 +1,6 @@
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { randomUUID } from 'node:crypto';
+import { matchesFileSignature } from '../process/file-signature.js';
 import bcrypt from 'bcryptjs';
 import type { RequestHandler } from 'express';
 import { ProcessSessionModel } from '../models/process-session.model.js';
@@ -5,11 +8,11 @@ import { normalizeEmployeeId,normalizeMobile } from '../process/identity.js';
 import { validNewPassword } from '../process/password.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
 import { PROCESS_ROLES,type ProcessRole } from '../process/roles.js';
-import { actor,fail,id,requireRole,text } from './api.shared.js';
+import { actor,bucket,fail,id,requireRole,s3,text } from './api.shared.js';
 
 export const getApiUsers: RequestHandler = async (req, res) => {
   requireRole(actor(req), 'MD', 'PC', 'AH', 'BH', 'OH');
-  const roles: ProcessRole[] = actor(req).role === 'AH' ? ['AE'] : ['BH', 'DISCOM'].includes(actor(req).role) ? ['BE'] : actor(req).role === 'OH' ? ['OE', 'VDR'] : [...PROCESS_ROLES];
+  const roles: ProcessRole[] = actor(req).role === 'AH' ? ['AE', 'CP', 'RM'] : ['BH', 'DISCOM'].includes(actor(req).role) ? ['BE'] : actor(req).role === 'OH' ? ['OE', 'VDR'] : [...PROCESS_ROLES];
   const fields = actor(req).role === 'MD' ? 'name email role isActive isRoot mobile employeeId' : 'name email role isActive isRoot';
   res.json(await ProcessUserModel.find({ role: { $in: roles }, ...(actor(req).role === 'MD' ? {} : { isActive: true }) }).select(fields).sort({ name: 1 }).lean());
 };
@@ -75,3 +78,82 @@ async function identityFields(body: Record<string, unknown>): Promise<{ mobile?:
   }
   return fields;
 }
+
+const identityKinds = ['AADHAAR', 'PAN', 'OTHER'] as const;
+function identityKind(value: unknown): typeof identityKinds[number] {
+  const kind = text(value, 20);
+  if (!identityKinds.includes(kind as typeof identityKinds[number])) return fail(400, 'Invalid document type');
+  return kind as typeof identityKinds[number];
+}
+async function identityUser(req: Parameters<RequestHandler>[0]) {
+  requireRole(actor(req), 'MD');
+  const user = await ProcessUserModel.findOne({ _id: id(req.params.id), role: { $in: ['CP', 'RM'] } }).select('+identityDocuments +identityDetailsKey');
+  if (!user) return fail(404, 'Partner or relationship manager not found');
+  return user;
+}
+export const getIdentityDocuments: RequestHandler = async (req, res) => {
+  const user = await identityUser(req);
+  res.json(user.identityDocuments.map(doc => ({ kind: doc.kind, fileName: doc.fileName, contentType: doc.contentType, uploadedAt: doc.uploadedAt })));
+};
+export const getIdentityDocument: RequestHandler = async (req, res) => {
+  const user = await identityUser(req), kind = identityKind(req.params.kind);
+  const doc = user.identityDocuments.find(item => item.kind === kind);
+  if (!doc) return fail(404, 'Document not found');
+  if (!bucket) return fail(503, 'File storage is not configured');
+  const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: doc.key }));
+  if (!object.Body || (object.ContentLength ?? 0) > 10 * 1024 * 1024) return fail(500, 'Document is unavailable');
+  const data = Buffer.from(await object.Body.transformToByteArray());
+  if (data.length > 10 * 1024 * 1024) return fail(500, 'Document is unavailable');
+  res.set({ 'Cache-Control': 'private, no-store', 'Content-Type': doc.contentType, 'Content-Disposition': 'attachment', 'X-Content-Type-Options': 'nosniff' }).send(data);
+};
+export const putIdentityDocument: RequestHandler = async (req, res) => {
+  const user = await identityUser(req), kind = identityKind(req.params.kind), type = req.get('content-type') || '';
+  if (!['application/pdf','image/jpeg','image/png','image/webp'].includes(type) || !Buffer.isBuffer(req.body) || !req.body.length || req.body.length > 10 * 1024 * 1024 || !matchesFileSignature(req.body, type)) return fail(400, 'Choose a valid PDF, JPEG, PNG or WebP file up to 10 MB');
+  if (!bucket) return fail(503, 'File storage is not configured');
+  const fileName = text(req.query.fileName, 160) || `${kind} document`;
+  const key = `process-hub/user-documents/${user.id}/${randomUUID()}`;
+  await s3.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: req.body, ContentType: type, CacheControl: 'private, no-store', ServerSideEncryption: 'AES256', IfNoneMatch: '*' }));
+  const previous = user.identityDocuments.find(doc => doc.kind === kind);
+  const oldKey = previous?.key;
+  user.set('identityDocuments', [...user.identityDocuments.filter(doc => doc.kind !== kind), { kind, key, contentType: type, fileName, uploadedBy: actor(req).id, uploadedAt: new Date() }]);
+  try { await user.save(); } catch (error) { try { await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key })); } catch {} throw error; }
+  let cleanupPending = false;
+  if (oldKey) { try { await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: oldKey })); } catch { cleanupPending = true; } }
+  res.json({ kind, fileName, cleanupPending });
+};
+
+async function readIdentityDetails(key?: string | null) {
+  if (!key) return { aadhaar: '', pan: '' };
+  if (!bucket) return fail(503, 'File storage is not configured');
+  const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+  if (!object.Body || (object.ContentLength ?? 0) > 1024) return fail(500, 'Identity details are unavailable');
+  const bytes = Buffer.from(await object.Body.transformToByteArray());
+  if (bytes.length > 1024) return fail(500, 'Identity details are unavailable');
+  const data = JSON.parse(bytes.toString('utf8')) as { aadhaar?: string; pan?: string };
+  return { aadhaar: data.aadhaar || '', pan: data.pan || '' };
+}
+const maskIdentity = (data: { aadhaar: string; pan: string }) => ({ aadhaar: data.aadhaar ? `XXXXXXXX${data.aadhaar.slice(-4)}` : '', pan: data.pan ? `XXXXXX${data.pan.slice(-4)}` : '' });
+export const getIdentityDetails: RequestHandler = async (req, res) => {
+  const user = await identityUser(req);
+  res.set('Cache-Control', 'private, no-store').json(maskIdentity(await readIdentityDetails(user.identityDetailsKey)));
+};
+export const putIdentityDetails: RequestHandler = async (req, res) => {
+  const user = await identityUser(req);
+  const aadhaarInput = req.body?.aadhaar, panInput = req.body?.pan;
+  if ((aadhaarInput !== undefined && typeof aadhaarInput !== 'string') || (panInput !== undefined && typeof panInput !== 'string')) fail(400, 'Invalid identity details');
+  const aadhaar = typeof aadhaarInput === 'string' ? aadhaarInput.trim().replace(/[ -]/g, '') : '';
+  const pan = typeof panInput === 'string' ? panInput.trim().toUpperCase() : '';
+  if (aadhaar && !/^\d{12}$/.test(aadhaar)) fail(400, 'Aadhaar number must contain 12 digits');
+  if (pan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) fail(400, 'Enter a valid PAN number');
+  if (!aadhaar && !pan) fail(400, 'Enter an Aadhaar or PAN number');
+  if (!bucket) return fail(503, 'File storage is not configured');
+  const previous = await readIdentityDetails(user.identityDetailsKey);
+  const next = { aadhaar: aadhaar || previous.aadhaar, pan: pan || previous.pan };
+  const key = `process-hub/user-identity/${user.id}/${randomUUID()}`;
+  await s3.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: Buffer.from(JSON.stringify(next)), ContentType: 'application/json', CacheControl: 'private, no-store', ServerSideEncryption: 'AES256', IfNoneMatch: '*' }));
+  const oldKey = user.identityDetailsKey; user.identityDetailsKey = key;
+  try { await user.save(); } catch (error) { try { await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key })); } catch {} throw error; }
+  let cleanupPending = false;
+  if (oldKey) { try { await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: oldKey })); } catch { cleanupPending = true; } }
+  res.set('Cache-Control', 'private, no-store').json({ ...maskIdentity(next), cleanupPending });
+};

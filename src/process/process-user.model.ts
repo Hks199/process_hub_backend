@@ -13,6 +13,8 @@ const processUserSchema = new Schema({
   contactPhone: { type: String, trim: true, maxlength: 40, default: '' },
   bio: { type: String, trim: true, maxlength: 1000, default: '' },
   profilePhotoKey: { type: String, select: false },
+  identityDetailsKey: { type: String, select: false },
+  identityDocuments: { type: [{ kind: { type: String, enum: ['AADHAAR', 'PAN', 'OTHER'], required: true }, key: { type: String, required: true }, contentType: { type: String, required: true }, fileName: { type: String, required: true }, uploadedAt: { type: Date, default: Date.now }, uploadedBy: { type: Schema.Types.ObjectId, ref: 'ProcessUser', required: true } }], default: [], select: false },
   passwordHash: { type: String, required: true, select: false },
   role: { type: String, enum: PROCESS_ROLES, required: true },
   isRoot: { type: Boolean, default: false },

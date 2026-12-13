@@ -1,4 +1,4 @@
-export const PROCESS_ROLES = ['MD', 'PC', 'AH', 'AE', 'BH', 'BE', 'OH', 'OE', 'VDR', 'DISCOM'] as const;
+export const PROCESS_ROLES = ['MD', 'PC', 'AH', 'AE', 'BH', 'BE', 'OH', 'OE', 'VDR', 'DISCOM', 'CP', 'RM'] as const;
 export type ProcessRole = typeof PROCESS_ROLES[number];
 
 export function canManageDynamicValues(role: ProcessRole): boolean {
@@ -19,5 +19,5 @@ export function equivalentRoles(role: ProcessRole): ProcessRole[] {
 export const PROCESS_ROLE_LABELS: Record<ProcessRole, string> = {
   MD: 'Managing Director', PC: 'Process Coordinator', AH: 'Admin Head', AE: 'Admin Executive',
   BH: 'Bank Head', BE: 'BANK and DISCOM Executive', OH: 'Operation Head', OE: 'Operation Executive',
-  VDR: 'Vendor', DISCOM: 'Distribution Company (DISCOM)'
+  VDR: 'Vendor', DISCOM: 'Distribution Company (DISCOM)', CP: 'Channel Partner', RM: 'Relationship Manager'
 };

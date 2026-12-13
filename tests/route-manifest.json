@@ -38,6 +38,9 @@
   "GET /api/sessions",
   "GET /api/settings",
   "GET /api/users",
+  "GET /api/users/:id/identity-details",
+  "GET /api/users/:id/identity-documents",
+  "GET /api/users/:id/identity-documents/:kind",
   "GET /health/live",
   "GET /health/ready",
   "PATCH /api/cases/:id/customer",
@@ -75,5 +78,7 @@
   "PUT /api/cases/:id/materials",
   "PUT /api/cases/:id/uploads/:uploadId/content",
   "PUT /api/me/photo",
-  "PUT /api/settings/:key"
+  "PUT /api/settings/:key",
+  "PUT /api/users/:id/identity-details",
+  "PUT /api/users/:id/identity-documents/:kind"
 ]

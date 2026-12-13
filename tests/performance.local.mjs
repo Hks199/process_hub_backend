@@ -10,7 +10,7 @@ await mongoose.connect(uri, { dbName: db });
 try {
   const cases = mongoose.connection.db.collection('process_cases');
   const indexes = await cases.indexes();
-  for (const name of ['cases_recent_page','cases_status_recent_page','cases_assignedAE_recent_page','cases_assignedBE_recent_page','cases_assignedOE_recent_page','cases_assignedVendor_recent_page','cases_followup_due']) assert.ok(indexes.some(index=>index.name===name),name);
+  for (const name of ['cases_recent_page','cases_status_recent_page','cases_assignedAE_recent_page','cases_assignedBE_recent_page','cases_assignedOE_recent_page','cases_assignedVendor_recent_page','cases_assignedCP_recent_page','cases_assignedRM_recent_page','cases_followup_due']) assert.ok(indexes.some(index=>index.name===name),name);
   const plan = await cases.find({ assignedAE: new mongoose.Types.ObjectId() }).sort({ updatedAt:-1, _id:-1 }).hint('cases_assignedAE_recent_page').explain('executionStats');
   assert.match(JSON.stringify(plan.queryPlanner.winningPlan), /cases_assignedAE_recent_page/);
   console.log('Opt-in performance index creation and paginated query plan passed');

@@ -65,7 +65,7 @@ export const getApiCasesPage: RequestHandler = async (req, res) => {
   if (stage !== undefined && (typeof stage !== 'string' || !visibleCaseStages(actor(req).role, actor(req).id).includes(stage as ProcessStatus))) fail(400, 'Invalid stage');
   // Aggregation does not perform Mongoose's normal ObjectId casting.
   const countFilter = { ...filter };
-  for (const field of ['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor']) {
+  for (const field of ['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor', 'assignedCP', 'assignedRM']) {
     if (typeof countFilter[field] === 'string') countFilter[field] = new Types.ObjectId(countFilter[field] as string);
   }
   const counts = await ProcessCaseModel.aggregate<{ _id: string; count: number }>([
@@ -103,7 +103,7 @@ export const getCaseVendors: RequestHandler = async (req, res) => {
   const user = actor(req);
   const scope = caseReadVisibility(user.role, user.id);
   // Aggregation does not cast assignment IDs as normal Mongoose queries do.
-  for (const field of ['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor']) {
+  for (const field of ['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor', 'assignedCP', 'assignedRM']) {
     if (typeof scope[field] === 'string') scope[field] = new Types.ObjectId(scope[field] as string);
   }
   const references = await ProcessCaseModel.aggregate([
@@ -134,7 +134,7 @@ export const getApiCasesByid: RequestHandler = async (req, res) => {
     ? 'customerName customerCode mobileNumber alternateNumber siteAddress requiredCapacityKW panelBrand panelTechnology systemType phase category paymentMode district state email remark coApplicantName coApplicantRelation editHistory __v'
     : 'customerName customerCode mobileNumber siteAddress requiredCapacityKW panelBrand panelTechnology systemType phase district state';
   await item.populate({ path: 'customer', model: item.customerSource === 'PROCESS' ? ProcessCustomerModel : CustomerModel, select: customerFields });
-  await item.populate(['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor', 'selectedVendor'].map(path => ({ path, select: 'name role' })));
+  await item.populate(['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor', 'selectedVendor', 'assignedCP', 'assignedRM'].map(path => ({ path, select: 'name role' })));
   await item.populate('history.actor', 'name role');
   if (['MD', 'PC', 'AH', 'BH', 'DISCOM', 'BE', 'VDR'].includes(user.role)) await item.populate(['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: 'name role' })));
   const result = await resolveActivityNames(caseResponse(item, user));
@@ -174,8 +174,8 @@ export const postApiCasesByidReview: RequestHandler = async (req, res) => {
 
 export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
   const item = await getCase(req), user = actor(req), target = text(req.body?.role, 10), userId = id(req.body?.userId);
-  const targetRoles: Record<string, { field: 'assignedAE' | 'assignedBE' | 'assignedOE' | 'assignedVendor'; roles: ProcessRole[] }> = {
-    AE: { field: 'assignedAE', roles: ['AH'] }, BE: { field: 'assignedBE', roles: ['BH'] }, OE: { field: 'assignedOE', roles: ['OH'] }, VDR: { field: 'assignedVendor', roles: ['OH'] }
+  const targetRoles: Record<string, { field: 'assignedAE' | 'assignedBE' | 'assignedOE' | 'assignedVendor' | 'assignedCP' | 'assignedRM'; roles: ProcessRole[] }> = {
+    CP: { field: 'assignedCP', roles: ['AH'] }, RM: { field: 'assignedRM', roles: ['AH'] }, AE: { field: 'assignedAE', roles: ['AH'] }, BE: { field: 'assignedBE', roles: ['BH'] }, OE: { field: 'assignedOE', roles: ['OH'] }, VDR: { field: 'assignedVendor', roles: ['OH'] }
   };
   const rule = targetRoles[target]; if (!rule) return fail(400, 'Invalid assignment role');
   requireRole(user, 'MD', 'PC', ...rule.roles);

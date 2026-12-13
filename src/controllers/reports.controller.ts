@@ -62,7 +62,7 @@ export const getApiReportsCasesXlsx: RequestHandler = async (req, res) => {
 
 async function reportingFilter(req: Request, aggregate = false): Promise<Record<string, unknown>> {
   const user = actor(req), scope = caseVisibility(user.role, user.id);
-  if (aggregate) for (const key of ['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor']) if (typeof scope[key] === 'string') scope[key] = new Types.ObjectId(scope[key] as string);
+  if (aggregate) for (const key of ['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor', 'assignedCP', 'assignedRM']) if (typeof scope[key] === 'string') scope[key] = new Types.ObjectId(scope[key] as string);
   const filters: Record<string, unknown>[] = [scope];
   if (req.query.status !== undefined) {
     if (typeof req.query.status !== 'string' || !STATUSES.includes(req.query.status as ProcessStatus)) fail(400, 'Invalid status');
