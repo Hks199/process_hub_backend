@@ -17,13 +17,25 @@ export const getApiUsers: RequestHandler = async (req, res) => {
   res.json(await ProcessUserModel.find({ role: { $in: roles }, ...(actor(req).role === 'MD' ? {} : { isActive: true }) }).select(fields).sort({ name: 1 }).lean());
 };
 
+function accountConflict(error: unknown): never {
+  const duplicate = error as { code?: number; keyPattern?: Record<string, unknown> };
+  if (duplicate?.code === 11000) {
+    if (duplicate.keyPattern?.email) return fail(409, 'This email address is already used by another team account. Use a different email or manage the existing account.');
+    if (duplicate.keyPattern?.mobile) return fail(409, 'This mobile number is already used by another team account. Use a different number or manage the existing account.');
+    if (duplicate.keyPattern?.employeeId) return fail(409, 'This user ID is already used by another team account. Use a different user ID or manage the existing account.');
+    return fail(409, 'This account conflicts with an existing record. Check the team directory before trying again.');
+  }
+  throw error;
+}
+
 export const postApiUsers: RequestHandler = async (req, res) => {
   requireRole(actor(req), 'MD');
   const name = text(req.body?.name, 160), email = text(req.body?.email, 254).toLowerCase(), role = text(req.body?.role, 20);
   if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !validNewPassword(req.body?.password) || !PROCESS_ROLES.includes(role as ProcessRole)) fail(400, 'Valid name, email, role and password of at least 12 characters and at most 72 UTF-8 bytes are required');
   const password = req.body.password.trim() as string;
   const identities = await identityFields(req.body ?? {});
-  const user = await ProcessUserModel.create({ name, email, passwordHash: await bcrypt.hash(password, 12), role: role as ProcessRole, ...identities });
+  const passwordHash = await bcrypt.hash(password, 12);
+  const user = await ProcessUserModel.create({ name, email, passwordHash, role: role as ProcessRole, ...identities }).catch(accountConflict);
   res.status(201).json({ id: user.id, name, email, role, ...identities });
 };
 
@@ -33,6 +45,19 @@ export const patchApiUsersByid: RequestHandler = async (req, res) => {
   if (!user) fail(404, 'User not found');
   if (user.isRoot) fail(403, 'The root MD account cannot be changed here; use Profile to change its password');
   if (user.role === 'MD' && !await ProcessUserModel.exists({ role: 'MD', isRoot: true, isActive: true })) fail(403, 'Initialize the root MD account before changing other MD accounts');
+  if (req.body?.name !== undefined || req.body?.email !== undefined) {
+    if (!['CP', 'RM'].includes(user.role)) fail(400, 'Profile editing is available for Channel Partners and Relationship Managers');
+    if (req.body.name !== undefined) {
+      if (typeof req.body.name !== 'string' || !req.body.name.trim() || req.body.name.trim().length > 160) fail(400, 'Enter a valid name');
+      user.name = req.body.name.trim();
+    }
+    if (req.body.email !== undefined) {
+      if (typeof req.body.email !== 'string') fail(400, 'Enter a valid email address');
+      const email = req.body.email.trim().toLowerCase();
+      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Enter a valid email address');
+      user.email = email;
+    }
+  }
   const identities = await identityFields(req.body ?? {});
   if (req.body?.mobile !== undefined) user.set('mobile', identities.mobile);
   if (req.body?.employeeId !== undefined) user.set('employeeId', identities.employeeId);
@@ -50,7 +75,7 @@ export const patchApiUsersByid: RequestHandler = async (req, res) => {
     user.passwordHash = await bcrypt.hash(password, 12);
     user.set('failedLoginAttempts', 0); user.set('lockedUntil', undefined);
   }
-  user.tokenVersion += 1; await user.save();
+  user.tokenVersion += 1; await user.save().catch(accountConflict);
   await ProcessSessionModel.updateMany({ user: user._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
   res.json({ id: user.id, name: user.name, role: user.role, isActive: user.isActive });
 };

@@ -17,6 +17,14 @@ tar -xzf "$archive" -C "$release"
 mv "$envfile" "$release/api.env"
 chmod 600 "$release/api.env"
 rm -f -- "$archive"
+# Initialize identity uniqueness before activating the release.  A failed index
+# build (for example because existing identities collide) must not switch the
+# running service or silently weaken the account creation safeguards.
+echo 'Initializing user identity indexes'
+if ! (cd "$release" && DOTENV_CONFIG_PATH="$release/api.env" /usr/bin/node dist/initialize-identity-indexes.js); then
+  echo 'User identity index initialization failed; current release remains active' >&2
+  exit 1
+fi
 previous=$(readlink "$base/current" || true)
 ln -s "$release" "$base/current.next-${run_id}"
 mv -Tf "$base/current.next-${run_id}" "$base/current"

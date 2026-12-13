@@ -40,6 +40,9 @@ try{
   const fetched=await request(root,md);assert.equal(fetched.status,200);assert.equal(fetched.data.aadhaar,'XXXXXXXX9012');assert.equal(fetched.data.pan,'XXXXXX234F');
   assert.equal((await request(root,ae,'PUT',{aadhaar:'123456789012'})).status,403);
  }
+ for (const [payload,field] of [[{email:'cp@example.test'},'email'],[{email:'duplicate-mobile@example.test',mobile:'9876543210'},'mobile']]) {
+  const duplicate=await request('/api/users',md,'POST',{name:'Duplicate',password:'password-test-123',role:'RM',...payload});assert.equal(duplicate.status,409);assert.match(duplicate.data.error,new RegExp(field,'i'));
+ }
  const other=await request('/api/users',md,'POST',{name:'Other partner',email:'othercp@example.test',password:'password-test-123',role:'CP'});assert.equal(other.status,201);
  const cp=await login('cp@example.test'),rm=await login('rm@example.test'),otherCp=await login('othercp@example.test');
  const director=await ProcessUserModel.findOne({email:'md@example.test'});
@@ -63,5 +66,11 @@ try{
  assert.equal((await request(`/api/queries/${query.data.id}`,cp)).status,200);
  assert.equal((await request(`${path}/assign`,md,'POST',{role:'CP',userId:other.data.id,reason:'Reassign'})).status,200);
  assert.equal((await request(path,cp)).status,404);assert.equal((await request(`/api/queries/${query.data.id}`,cp)).status,404);assert.equal((await request(path,otherCp)).status,200);
+ const editPath=`/api/users/${accounts.CP.id}`;
+ assert.equal((await request(editPath,ae,'PATCH',{name:'Unauthorized'})).status,403);
+ assert.equal((await request(editPath,md,'PATCH',{email:'invalid'})).status,400);
+ const edited=await request(editPath,md,'PATCH',{name:'Updated Partner',email:'updated@example.test',employeeId:'cp-updated',mobile:'9876543211'});assert.equal(edited.status,200,JSON.stringify(edited.data));
+ const savedAccount=await ProcessUserModel.findById(accounts.CP.id).lean();assert.equal(savedAccount.name,'Updated Partner');assert.equal(savedAccount.email,'updated@example.test');assert.equal(savedAccount.employeeId,'CP-UPDATED');assert.equal(savedAccount.mobile,'9876543211');
+ assert.equal((await request('/api/auth/login',null,'POST',{email:'CP-UPDATED',password:'password-test-123'})).status,200);
  console.log('Partner identity storage, assignment, isolation, notifications and reassignment checks passed');
 }finally{if(server)await new Promise(resolve=>server.close(resolve));await disconnectDatabase()}
