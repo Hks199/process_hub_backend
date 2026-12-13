@@ -45,7 +45,7 @@ test('current departments reflect stage and outstanding loan', () => {
   assert.deepEqual(currentDepartments('BANK_LOAN_DONE', true), ['BANK']);
   assert.deepEqual(currentResponsibleRoles('GENERATION_METER_ON', false), ['AH', 'AE']);
   assert.deepEqual(currentResponsibleRoles('SUBSIDY_IN_PROCESS', false), ['AH', 'AE']);
-  assert.deepEqual(currentResponsibleRoles('SUBSIDY_DONE', true), ['BH', 'DISCOM', 'BE']);
+  assert.deepEqual(currentResponsibleRoles('SUBSIDY_DONE', true), ['BH', 'BE']);
   assert.deepEqual(currentDepartments('SUBSIDY_DONE', false), []);
 });
 
@@ -102,7 +102,7 @@ test('case visibility restricts executives to their own assignments and relevant
 test('visible stages follow role-based case visibility', () => {
   for (const role of ['BE', 'OH', 'OE', 'VDR']) {
     const scope = caseVisibility(role, 'user-1');
-    assert.deepEqual(visibleCaseStages(role, 'user-1').slice().sort(), scope.status.$in.filter(stage => stage !== 'BANK_LOAN').slice().sort());
+    assert.deepEqual(visibleCaseStages(role, 'user-1').slice().sort(), scope.status.$in.filter(stage => !['BANK_LOAN', 'SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(stage)).slice().sort());
   }
   assert.ok(visibleCaseStages('AE', 'user-1').includes('INSTALLATION_DONE'));
   assert.ok(visibleCaseStages('MD', 'user-1').includes('ADMIN_REVIEW'));
@@ -150,7 +150,8 @@ test('available next stages respect role, assignment and outstanding loan', () =
   assert.deepEqual(availableTransitions('ADMIN_REVIEW', 'AE', false, false), []);
   assert.deepEqual(availableTransitions('ADMIN_REVIEW', 'AE', true, false), ['LOGIN_DONE', 'NAME_CHANGE', 'NAME_CORRECTION']);
   assert.deepEqual(availableTransitions('SUBSIDY_DONE', 'BE', true, false), []);
-  assert.deepEqual(availableTransitions('SUBSIDY_DONE', 'BE', true, true), ['DISBURSEMENT_SUBMITTED']);
+  assert.deepEqual(availableTransitions('SUBSIDY_DONE', 'BE', true, true), []);
+  for (const role of ['MD', 'PC', 'AH', 'AE']) assert.deepEqual(availableTransitions('GENERATION_METER_ON', role, true, true), []);
 });
 
 test('executive must be assigned and cannot skip a stage', () => {
@@ -210,13 +211,13 @@ test('bank rejection requires a reason and returns the payment for resubmission'
   assert.doesNotThrow(() => validateTransition({ from: 'DISBURSEMENT_REJECTED', to: 'DISBURSEMENT_SUBMITTED', role: 'BE', assigned: true, utr: 'UTR-1', loanAmount: 100, disbursementAmount: 50 }));
 });
 
-test('post-subsidy bank submission requires an outstanding loan', () => {
+test('historical subsidy cases cannot enter the removed workflow', () => {
   const submission = { from: 'SUBSIDY_DONE', to: 'DISBURSEMENT_SUBMITTED', role: 'BE', assigned: true, utr: 'UTR-2', loanAmount: 100, disbursementAmount: 50 };
   assert.throws(() => validateTransition({ ...submission, from: 'BANK_LOAN_DONE', utr: 'UTR-1', loanAmount: 100, disbursementAmount: 50 }));
   assert.throws(() => validateTransition({ from: 'BANK_LOAN_DONE', to: 'DOCUMENT_SUBMITTED_TO_BANK', role: 'BE', assigned: false }));
   assert.doesNotThrow(() => validateTransition({ from: 'BANK_LOAN_DONE', to: 'DOCUMENT_SUBMITTED_TO_BANK', role: 'BE', assigned: true }));
   assert.throws(() => validateTransition(submission));
-  assert.doesNotThrow(() => validateTransition({ ...submission, hasOutstandingLoan: true }));
+  assert.throws(() => validateTransition({ ...submission, hasOutstandingLoan: true }));
 });
 
 test('BH and DISCOM have equivalent case visibility and workflow transitions', () => {

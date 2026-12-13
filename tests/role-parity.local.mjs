@@ -22,6 +22,13 @@ try {
  server=await new Promise(resolve=>{const listener=app.listen(0,'127.0.0.1',()=>resolve(listener))});const base=`http://127.0.0.1:${server.address().port}`;
  async function request(path,token,body,method=body?'POST':'GET'){const res=await fetch(base+path,{method,headers:{...(token?{Authorization:`Bearer ${token}`} : {}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});return {status:res.status,data:res.status===204?null:await res.json()}}
  async function login(role){const r=await request('/api/auth/login',null,{email:`${role.toLowerCase()}@example.test`,password:'password-test-123'});assert.equal(r.status,200);return r.data.token}
+ const director=await ProcessUserModel.create({name:'Director',email:'md@example.test',role:'MD',isRoot:true,passwordHash});
+ const md=await login('MD');
+ const identity=await request('/api/auth/login',null,{email:'discom@example.test',password:'password-test-123'});assert.equal(identity.data.user.role,'BH');
+ assert.equal((await request('/api/me',identity.data.token)).data.role,'BH');
+ const directory=await request('/api/users',md);assert.equal(directory.status,200);assert.equal(directory.data.find(p=>p._id===users.DISCOM.id).role,'BH');
+ const legacyCreate=await request('/api/users',md,{name:'Invalid Role',email:'invalid-role@example.test',password:'password-test-123',role:'DISCOM'});assert.equal(legacyCreate.status,400);
+ const recipients=await request(`/api/queries/recipients?caseId=${item.id}&role=BH`,md);assert.equal(recipients.status,200);assert.ok(recipients.data.some(p=>p._id===users.BH.id));assert.ok(recipients.data.some(p=>p._id===users.DISCOM.id));assert.ok(recipients.data.every(p=>p.role==='BH'));
  const bh=await login('BH'),discom=await login('DISCOM');
  for(const path of ['/api/cases/page','/api/cases/'+item.id+'/available-actions','/api/cases/'+item.id+'/documents','/api/users','/api/dashboard?department=BANK']){
   const a=await request(path,bh),b=await request(path,discom);assert.equal(a.status,200,path+' BH');assert.equal(b.status,200,path+' DISCOM');

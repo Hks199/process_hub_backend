@@ -17,7 +17,9 @@ const processCaseSchema = new Schema({
   assignedAE: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   assignedCP: { type: Schema.Types.ObjectId, ref: 'ProcessUser', index: true },
   assignedRM: { type: Schema.Types.ObjectId, ref: 'ProcessUser', index: true },
+  assignedABDH: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   assignedBE: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
+  assignedAOH: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   assignedOE: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   selectedVendor: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   assignedVendor: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
@@ -39,7 +41,7 @@ const processCaseSchema = new Schema({
   attachments: [{ key: { type: String, required: true }, kind: { type: String, enum: ['INSTALLATION_PHOTO', 'DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'], required: true }, category: { type: String, enum: ['PANELS', 'INVERTER', 'MOUNTING', 'WIRING', 'EARTHING', 'SITE_OVERVIEW', 'METER', 'OTHER'] }, scanStatus: { type: String, enum: ['CLEAN', 'NOT_SCANNED'] }, uploadedAt: Date, uploadedBy: { type: Schema.Types.ObjectId, ref: 'ProcessUser', required: true } }],
   pendingUploads: [{ key: { type: String, required: true }, kind: { type: String, enum: ['INSTALLATION_PHOTO', 'DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'], required: true }, category: { type: String, enum: ['PANELS', 'INVERTER', 'MOUNTING', 'WIRING', 'EARTHING', 'SITE_OVERVIEW', 'METER', 'OTHER'] }, contentType: { type: String, required: true }, uploadedBy: { type: Schema.Types.ObjectId, ref: 'ProcessUser', required: true }, createdAt: { type: Date, default: Date.now }, uploadedAt: Date, sha256: String, size: Number, scanStatus: { type: String, enum: ['CLEAN', 'NOT_SCANNED'] } }],
   notifications: [{
-    targetRole: { type: String, enum: ['MD', 'PC', 'AH', 'AE', 'BH', 'BE', 'OH', 'OE', 'VDR', 'DISCOM'] },
+    targetRole: { type: String, enum: ['MD', 'PC', 'AH', 'AE', 'BH', 'ABDH', 'BE', 'OH', 'AOH', 'OE', 'VDR', 'DISCOM'] },
     targetUser: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
     message: { type: String, required: true, maxlength: 160 },
     createdAt: { type: Date, required: true, default: Date.now },

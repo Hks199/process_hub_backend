@@ -49,9 +49,9 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
   delete (result as { pendingUploads?: unknown }).pendingUploads;
   delete (result as { notifications?: unknown }).notifications;
   // Bank and admin executives do not need installation photographs or DCR files.
-  if (!['MD', 'PC', 'AH', 'OH', 'OE', 'VDR', 'DISCOM', 'BH'].includes(user.role)) result.attachments.splice(0);
+  if (!['MD', 'PC', 'AH', 'OH', 'AOH', 'OE', 'VDR', 'DISCOM', 'BH', 'ABDH'].includes(user.role)) result.attachments.splice(0);
   for (const attachment of result.attachments) delete (attachment as { key?: string }).key;
-  const canViewBank = ['MD', 'PC', 'AH', 'BH', 'DISCOM', 'BE'].includes(user.role);
+  const canViewBank = ['MD', 'PC', 'AH', 'BH', 'ABDH', 'DISCOM', 'BE', 'ACCOUNTANT'].includes(user.role);
   const canViewAdmin = ['MD', 'PC', 'AH', 'AE'].includes(user.role);
   if (!canViewBank && user.role !== 'VDR') delete (result as { bankProgress?: unknown }).bankProgress;
   result.followUps = result.followUps.filter(followUp => followUp.kind === 'BANK' ? canViewBank : canViewAdmin) as typeof result.followUps;
@@ -61,7 +61,7 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
     delete (entry as { commandHash?: string }).commandHash;
   }
   if (!['MD', 'PC', 'AH', 'AE'].includes(user.role)) delete (result as { adminReview?: unknown }).adminReview;
-  if (!['MD', 'PC', 'AH', 'BH', 'DISCOM', 'BE', 'VDR'].includes(user.role)) {
+  if (!['MD', 'PC', 'AH', 'BH', 'ABDH', 'DISCOM', 'BE', 'VDR', 'ACCOUNTANT'].includes(user.role)) {
     delete (result as { loanAmount?: unknown }).loanAmount;
     delete (result as { loanAmountPaise?: unknown }).loanAmountPaise;
     delete (result as { utrKeys?: unknown }).utrKeys;

@@ -7,14 +7,15 @@ import { ProcessSessionModel } from '../models/process-session.model.js';
 import { normalizeEmployeeId,normalizeMobile } from '../process/identity.js';
 import { validNewPassword } from '../process/password.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
-import { PROCESS_ROLES,type ProcessRole } from '../process/roles.js';
+import { PROCESS_ROLES,canonicalRole,isSelectableRole,type ProcessRole } from '../process/roles.js';
 import { actor,bucket,fail,id,requireRole,s3,text } from './api.shared.js';
 
 export const getApiUsers: RequestHandler = async (req, res) => {
   requireRole(actor(req), 'MD', 'PC', 'AH', 'BH', 'OH');
-  const roles: ProcessRole[] = actor(req).role === 'AH' ? ['AE', 'CP', 'RM'] : ['BH', 'DISCOM'].includes(actor(req).role) ? ['BE'] : actor(req).role === 'OH' ? ['OE', 'VDR'] : [...PROCESS_ROLES];
+  const roles: ProcessRole[] = actor(req).role === 'AH' ? ['AE', 'CP', 'RM'] : ['BH', 'ABDH', 'DISCOM'].includes(actor(req).role) ? ['BE', 'ABDH'] : ['OH', 'AOH'].includes(actor(req).role) ? ['OE', 'VDR', 'AOH'] : [...PROCESS_ROLES];
   const fields = actor(req).role === 'MD' ? 'name email role isActive isRoot mobile employeeId' : 'name email role isActive isRoot';
-  res.json(await ProcessUserModel.find({ role: { $in: roles }, ...(actor(req).role === 'MD' ? {} : { isActive: true }) }).select(fields).sort({ name: 1 }).lean());
+  const people = await ProcessUserModel.find({ role: { $in: roles }, ...(actor(req).role === 'MD' ? {} : { isActive: true }) }).select(fields).sort({ name: 1 }).lean();
+  res.json(people.map(person => ({ ...person, role: canonicalRole(person.role) })));
 };
 
 function accountConflict(error: unknown): never {
@@ -31,7 +32,7 @@ function accountConflict(error: unknown): never {
 export const postApiUsers: RequestHandler = async (req, res) => {
   requireRole(actor(req), 'MD');
   const name = text(req.body?.name, 160), email = text(req.body?.email, 254).toLowerCase(), role = text(req.body?.role, 20);
-  if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !validNewPassword(req.body?.password) || !PROCESS_ROLES.includes(role as ProcessRole)) fail(400, 'Valid name, email, role and password of at least 12 characters and at most 72 UTF-8 bytes are required');
+  if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !validNewPassword(req.body?.password) || !isSelectableRole(role)) fail(400, 'Valid name, email, role and password of at least 12 characters and at most 72 UTF-8 bytes are required');
   const password = req.body.password.trim() as string;
   const identities = await identityFields(req.body ?? {});
   const passwordHash = await bcrypt.hash(password, 12);
@@ -66,7 +67,7 @@ export const patchApiUsersByid: RequestHandler = async (req, res) => {
     user.isActive = req.body.isActive;
   }
   if (req.body?.role !== undefined) {
-    if (!PROCESS_ROLES.includes(req.body.role) || user.id === actor(req).id && req.body.role !== 'MD') fail(400, 'Invalid role');
+    if (!isSelectableRole(req.body.role) || user.id === actor(req).id && req.body.role !== 'MD') fail(400, 'Invalid role');
     user.role = req.body.role;
   }
   if (req.body?.password !== undefined) {
@@ -77,7 +78,7 @@ export const patchApiUsersByid: RequestHandler = async (req, res) => {
   }
   user.tokenVersion += 1; await user.save().catch(accountConflict);
   await ProcessSessionModel.updateMany({ user: user._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
-  res.json({ id: user.id, name: user.name, role: user.role, isActive: user.isActive });
+  res.json({ id: user.id, name: user.name, role: canonicalRole(user.role), isActive: user.isActive });
 };
 
 export const postApiUsersByidUnlock: RequestHandler = async (req, res) => {

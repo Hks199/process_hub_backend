@@ -3,7 +3,7 @@ import type { Request,RequestHandler } from 'express';
 import { Types } from 'mongoose';
 import { CustomerModel } from '../models/customer.model.js';
 import { ProcessCustomerModel } from '../models/process-customer.model.js';
-import { caseVisibility } from '../process/access.js';
+import { caseReadVisibility, caseVisibility } from '../process/access.js';
 import { BANK_PROGRESS,type BankProgressStatus } from '../process/bank-progress.js';
 import { ProcessCaseModel } from '../process/process-case.model.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
@@ -14,7 +14,7 @@ import { actor,dateOnly,fail,id,populateCustomers,requireRole,text } from './api
 export const getApiDashboard: RequestHandler = async (req, res) => {
   const user = actor(req), match = await reportingFilter(req, true);
   const byStatus = await ProcessCaseModel.aggregate([{ $match: match }, { $group: { _id: '$status', count: { $sum: 1 } } }, { $sort: { _id: 1 } }]).option({ maxTimeMS: 10000 });
-  const kinds = [...(['MD', 'PC', 'AH', 'AE'].includes(user.role) ? ['ADMIN'] : []), ...(['MD', 'PC', 'AH', 'BH', 'DISCOM', 'BE'].includes(user.role) ? ['BANK'] : [])];
+  const kinds = [...(['MD', 'PC', 'AH', 'AE'].includes(user.role) ? ['ADMIN'] : []), ...(['MD', 'PC', 'AH', 'BH', 'ABDH', 'DISCOM', 'BE', 'ACCOUNTANT'].includes(user.role) ? ['BANK'] : [])];
   const today = new Date(); today.setUTCHours(0, 0, 0, 0);
   const followUpCounts = kinds.length ? await ProcessCaseModel.aggregate([{ $match: match }, { $unwind: '$followUps' }, { $match: { 'followUps.kind': { $in: kinds }, 'followUps.status': 'OPEN' } }, { $group: { _id: null, pending: { $sum: 1 }, overdue: { $sum: { $cond: [{ $lt: ['$followUps.dueAt', today] }, 1, 0] } } } }]).option({ maxTimeMS: 10000 }) : [];
   const result: Record<string, unknown> = { total: byStatus.reduce((sum, row) => sum + row.count, 0), byStatus: byStatus.map(row => ({ status: row._id, count: row.count })), pendingFollowUps: followUpCounts[0]?.pending ?? 0, overdueFollowUps: followUpCounts[0]?.overdue ?? 0, generatedAt: new Date() };
@@ -36,7 +36,7 @@ export const getApiDashboard: RequestHandler = async (req, res) => {
     const byId = new Map(people.map(person => [person._id.toString(), person]));
     result.assignedWorkload = workload.map(row => ({ userId: row._id, name: byId.get(row._id.toString())?.name ?? 'Unknown', role: byId.get(row._id.toString())?.role ?? '', count: row.count }));
   }
-  if (['MD', 'PC', 'AH', 'BH', 'DISCOM', 'BE'].includes(user.role)) {
+  if (['MD', 'PC', 'AH', 'BH', 'ABDH', 'DISCOM', 'BE', 'ACCOUNTANT'].includes(user.role)) {
     const amount = (paise: string, rupees: string) => ({ $ifNull: [paise, { $round: [{ $multiply: [{ $ifNull: [rupees, 0] }, 100] }, 0] }] });
     const totals = await ProcessCaseModel.aggregate([{ $match: match }, { $project: { sanctioned: amount('$loanAmountPaise', '$loanAmount'), pending: amount('$pendingDisbursement.amountPaise', '$pendingDisbursement.amount'), paid: { $sum: { $map: { input: { $ifNull: ['$disbursements', []] }, as: 'p', in: amount('$$p.amountPaise', '$$p.amount') } } } } }, { $group: { _id: null, sanctionedPaise: { $sum: '$sanctioned' }, verifiedPaise: { $sum: '$paid' }, pendingPaise: { $sum: '$pending' } } }]).option({ maxTimeMS: 10000 });
     const financial = totals[0] ?? { sanctionedPaise: 0, verifiedPaise: 0, pendingPaise: 0 };
@@ -61,7 +61,7 @@ export const getApiReportsCasesXlsx: RequestHandler = async (req, res) => {
 };
 
 async function reportingFilter(req: Request, aggregate = false): Promise<Record<string, unknown>> {
-  const user = actor(req), scope = caseVisibility(user.role, user.id);
+  const user = actor(req), scope = user.role === 'ACCOUNTANT' ? caseReadVisibility(user.role, user.id) : caseVisibility(user.role, user.id);
   if (aggregate) for (const key of ['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor', 'assignedCP', 'assignedRM']) if (typeof scope[key] === 'string') scope[key] = new Types.ObjectId(scope[key] as string);
   const filters: Record<string, unknown>[] = [scope];
   if (req.query.status !== undefined) {
@@ -77,7 +77,7 @@ async function reportingFilter(req: Request, aggregate = false): Promise<Record<
     filters.push(name === 'vendor' ? { assignedVendor: value } : { $or: [{ assignedAE: value }, { assignedBE: value }, { assignedOE: value }] });
   }
   if (req.query.bank !== undefined) {
-    requireRole(user, 'MD', 'PC', 'AH', 'BH', 'BE');
+    requireRole(user, 'MD', 'PC', 'AH', 'BH', 'BE', 'ACCOUNTANT');
     const bank = text(req.query.bank, 120);
     if (!bank || bank !== req.query.bank) fail(400, 'Invalid bank');
     filters.push({ 'bankProgress.bankName': { $regex: `^${bank.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } });
@@ -85,19 +85,19 @@ async function reportingFilter(req: Request, aggregate = false): Promise<Record<
   if (req.query.department !== undefined) {
     const department = req.query.department;
     if (typeof department !== 'string' || !['ADMIN', 'BANK', 'OPERATIONS', 'VENDOR', 'DISCOM'].includes(department)) fail(400, 'Invalid department');
-    if (department === 'BANK') requireRole(user, 'MD', 'PC', 'AH', 'BH', 'BE');
+    if (department === 'BANK') requireRole(user, 'MD', 'PC', 'AH', 'BH', 'BE', 'ACCOUNTANT');
     const stages = STATUSES.filter(status => status !== 'SUBSIDY_DONE' && currentDepartments(status, false).includes(department));
     // A subsidy-complete case belongs to the bank only while a loan remains outstanding.
     const outstanding = { $lt: [{ $sum: { $map: { input: { $ifNull: ['$disbursements', []] }, as: 'p', in: { $ifNull: ['$$p.amountPaise', { $multiply: [{ $ifNull: ['$$p.amount', 0] }, 100] }] } } } }, { $ifNull: ['$loanAmountPaise', { $multiply: [{ $ifNull: ['$loanAmount', 0] }, 100] }] }] };
     filters.push(department === 'BANK' ? { $or: [{ status: { $in: stages } }, { status: 'SUBSIDY_DONE', $expr: outstanding }] } : { status: { $in: stages } });
   }
   if (req.query.subsidy !== undefined) {
-    requireRole(user, 'MD', 'PC', 'AH', 'BH', 'BE');
+    requireRole(user, 'MD', 'PC', 'AH', 'BH', 'BE', 'ACCOUNTANT');
     if (typeof req.query.subsidy !== 'string' || !['SENT', 'IN_PROCESS', 'DONE'].includes(req.query.subsidy)) fail(400, 'Invalid subsidy status');
     filters.push({ 'subsidy.status': req.query.subsidy });
   }
   if (req.query.loan !== undefined) {
-    requireRole(user, 'MD', 'PC', 'AH', 'BH', 'BE');
+    requireRole(user, 'MD', 'PC', 'AH', 'BH', 'BE', 'ACCOUNTANT');
     if (typeof req.query.loan !== 'string' || !BANK_PROGRESS.includes(req.query.loan as BankProgressStatus)) fail(400, 'Invalid loan status');
     filters.push({ 'bankProgress.status': req.query.loan });
   }
@@ -107,7 +107,7 @@ async function reportingFilter(req: Request, aggregate = false): Promise<Record<
     filters.push(req.query.installation === 'DONE' ? { $or: [{ status: { $in: stages.DONE } }, { history: { $elemMatch: { kind: 'STATUS', toStatus: 'INSTALLATION_DONE' } } }] } : { status: { $in: stages[req.query.installation] } });
   }
   if (req.query.disbursement !== undefined) {
-    requireRole(user, 'MD', 'PC', 'AH', 'BH', 'BE');
+    requireRole(user, 'MD', 'PC', 'AH', 'BH', 'BE', 'ACCOUNTANT');
     if (typeof req.query.disbursement !== 'string' || !['NONE', 'PARTIAL', 'FULL', 'PENDING'].includes(req.query.disbursement)) fail(400, 'Invalid disbursement status');
     const sanctioned = { $ifNull: ['$loanAmountPaise', { $multiply: [{ $ifNull: ['$loanAmount', 0] }, 100] }] };
     const paid = { $sum: { $map: { input: { $ifNull: ['$disbursements', []] }, as: 'p', in: { $ifNull: ['$$p.amountPaise', { $multiply: [{ $ifNull: ['$$p.amount', 0] }, 100] }] } } } };

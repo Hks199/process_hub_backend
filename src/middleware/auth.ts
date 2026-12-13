@@ -24,7 +24,7 @@ import { ProcessCaseModel } from '../process/process-case.model.js';
 import { ProcessSettingModel } from '../process/process-setting.model.js';
 import { MasterDataModel, MASTER_CATEGORIES } from '../models/master-data.model.js';
 import ExcelJS from 'exceljs';
-import { PROCESS_ROLES, type ProcessRole } from '../process/roles.js';
+import { PROCESS_ROLES, canonicalRole, type ProcessRole } from '../process/roles.js';
 import { STATUSES, availableTransitions, validateTransition, type ProcessStatus } from '../process/workflow.js';
 import { currentDepartments, currentResponsibleRoles } from '../process/tasks.js';
 import { BANK_PROGRESS, validBankProgress, type BankProgressStatus } from '../process/bank-progress.js';
@@ -58,6 +58,6 @@ export const authenticate: RequestHandler = async (req: AuthedRequest, _res, nex
     ProcessSessionModel.exists({ _id: payload.sid, user: payload.sub, revokedAt: null, expiresAt: { $gt: new Date() } })
   ]);
   if (!user || !session || !user.isActive || user.tokenVersion !== payload.version) return next(Object.assign(new Error('Session expired'), { status: 401 }));
-  req.actor = { id: user.id, name: user.name, role: user.role as ProcessRole, sessionId: payload.sid };
+  req.actor = { id: user.id, name: user.name, role: canonicalRole(user.role as ProcessRole), sessionId: payload.sid };
   next();
 };

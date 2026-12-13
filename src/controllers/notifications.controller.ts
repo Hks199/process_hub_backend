@@ -1,7 +1,7 @@
 import type { RequestHandler } from 'express';
 import { Types } from 'mongoose';
 import { equivalentRoles } from '../process/roles.js';
-import { caseVisibility } from '../process/access.js';
+import { caseReadVisibility } from '../process/access.js';
 import { CustomerQueryModel } from '../models/customer-query.model.js';
 import { queryScope } from './queries.controller.js';
 import { ProcessCaseModel } from '../process/process-case.model.js';
@@ -9,7 +9,7 @@ import { actor,fail,getCase,id } from './api.shared.js';
 
 export const getApiNotifications: RequestHandler = async (req, res) => {
   const user = actor(req);
-  const scope = caseVisibility(user.role, user.id);
+  const scope = caseReadVisibility(user.role, user.id);
   for (const key of ['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor', 'assignedCP', 'assignedRM']) if (typeof scope[key] === 'string') scope[key] = new Types.ObjectId(scope[key] as string);
   const userId = new Types.ObjectId(user.id);
   const rows = await ProcessCaseModel.aggregate([
@@ -36,7 +36,9 @@ export const getApiNotifications: RequestHandler = async (req, res) => {
 };
 
 export const postApiCasesByidNotificationsBynotificationIdRead: RequestHandler = async (req, res) => {
-  const item = await getCase(req), user = actor(req);
+  const user = actor(req);
+  const item = await ProcessCaseModel.findOne({ _id: id(req.params.id), ...caseReadVisibility(user.role, user.id) });
+  if (!item) fail(404, 'Case not found');
   const notification = item.notifications.id(id(req.params.notificationId));
   if (!notification || ((!notification.targetRole || !equivalentRoles(user.role).includes(notification.targetRole)) && notification.targetUser?.toString() !== user.id)) fail(404, 'Notification not found');
   if (!notification.readBy.some(reader => reader.toString() === user.id)) { notification.readBy.push(new Types.ObjectId(user.id)); await item.save(); }

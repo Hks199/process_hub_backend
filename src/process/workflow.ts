@@ -26,7 +26,7 @@ const rules: Rule[] = [
   { from: ['NAME_CORRECTION_IN_PROCESS'], to: 'NAME_CORRECTION_DONE', roles: ['BE', 'DISCOM', 'BH'] },
   { from: ['LOGIN_DONE', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'BANK_LOAN'], to: 'BANK_LOAN_DONE', roles: ['AH', 'AE'] },
   { from: ['BANK_LOAN_DONE'], to: 'DOCUMENT_SUBMITTED_TO_BANK', roles: ['BE'] },
-  { from: ['DOCUMENT_SUBMITTED_TO_BANK', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'], to: 'DISBURSEMENT_SUBMITTED', roles: ['BE'] },
+  { from: ['DOCUMENT_SUBMITTED_TO_BANK', 'DISBURSEMENT_REJECTED'], to: 'DISBURSEMENT_SUBMITTED', roles: ['BE'] },
   { from: ['DISBURSEMENT_SUBMITTED'], to: 'DISBURSEMENT_DONE', roles: ['BH', 'DISCOM'] },
   { from: ['DISBURSEMENT_SUBMITTED'], to: 'DISBURSEMENT_REJECTED', roles: ['BH', 'DISCOM'] },
   { from: ['DISBURSEMENT_DONE'], to: 'SEND_TO_VENDOR', roles: ['OH'] },
@@ -42,9 +42,6 @@ const rules: Rule[] = [
   { from: ['GENERATION_METER_SENT_TO_OH'], to: 'GENERATION_METER_INSTALLED', roles: ['OH'] },
   { from: ['GENERATION_METER_INSTALLED'], to: 'INSPECTION_DONE', roles: ['DISCOM', 'BH'] },
   { from: ['INSPECTION_DONE'], to: 'GENERATION_METER_ON', roles: ['DISCOM', 'BH'] },
-  { from: ['GENERATION_METER_ON'], to: 'SENT_FOR_SUBSIDY', roles: ['AH', 'AE'] },
-  { from: ['SENT_FOR_SUBSIDY'], to: 'SUBSIDY_IN_PROCESS', roles: ['AH', 'AE'] },
-  { from: ['SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS'], to: 'SUBSIDY_DONE', roles: ['AH', 'AE'] }
 ];
 
 export interface TransitionInput {
@@ -64,13 +61,13 @@ export interface TransitionInput {
 export function availableTransitions(from: ProcessStatus, role: ProcessRole, assigned: boolean, hasOutstandingLoan: boolean): ProcessStatus[] {
   if (['AE', 'BE', 'OE', 'VDR'].includes(role) && !assigned) return [];
   if (from === 'SUBSIDY_DONE' && !hasOutstandingLoan) return [];
-  return [...new Set(rules.filter(rule => rule.from.includes(from) && (rule.roles.includes(role) || role === 'MD' || role === 'PC')).map(rule => rule.to))];
+  return [...new Set(rules.filter(rule => rule.from.includes(from) && (rule.roles.includes(role === 'ABDH' ? 'BH' : role === 'AOH' ? 'OH' : role) || role === 'MD' || role === 'PC')).map(rule => rule.to))];
 }
 
 /** This validates the transition only. Callers must authenticate and authorize access to the case. */
 export function validateTransition(input: TransitionInput): void {
   const rule = rules.find(item => item.to === input.to && item.from.includes(input.from));
-  if (!rule || (!rule.roles.includes(input.role) && input.role !== 'MD' && input.role !== 'PC')) {
+  if (!rule || (!rule.roles.includes(input.role === 'ABDH' ? 'BH' : input.role === 'AOH' ? 'OH' : input.role) && input.role !== 'MD' && input.role !== 'PC')) {
     throw new Error('Transition is not permitted for this role or status');
   }
   if (['AE', 'BE', 'OE', 'VDR'].includes(input.role) && !input.assigned) {

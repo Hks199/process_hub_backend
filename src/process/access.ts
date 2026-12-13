@@ -1,11 +1,11 @@
-import type { ProcessRole } from './roles.js';
+import { canonicalRole, type ProcessRole } from './roles.js';
 import { STATUSES, availableTransitions, type ProcessStatus } from './workflow.js';
 import { currentResponsibleRoles } from './tasks.js';
 
 /** Database filter applied before returning or changing a case. */
 export function caseVisibility(role: ProcessRole, userId: string): Record<string, unknown> {
   if (['MD', 'PC', 'AH'].includes(role)) return {};
-  if (role === 'BH' || role === 'DISCOM') return { status: { $in: ['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'DISBURSEMENT_SUBMITTED', 'DISBURSEMENT_REJECTED', 'DISBURSEMENT_DONE', 'SUBSIDY_DONE', 'NAME_CHANGE', 'NAME_CHANGE_IN_PROCESS', 'NAME_CORRECTION', 'NAME_CORRECTION_IN_PROCESS', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'DCR_DONE', 'NET_METERING_IN_PROCESS', 'NET_METERING_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED', 'INSPECTION_DONE', 'GENERATION_METER_ON'] } };
+  if (role === 'BH' || role === 'ABDH' || role === 'DISCOM') return { status: { $in: ['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'DISBURSEMENT_SUBMITTED', 'DISBURSEMENT_REJECTED', 'DISBURSEMENT_DONE', 'SUBSIDY_DONE', 'NAME_CHANGE', 'NAME_CHANGE_IN_PROCESS', 'NAME_CORRECTION', 'NAME_CORRECTION_IN_PROCESS', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'DCR_DONE', 'NET_METERING_IN_PROCESS', 'NET_METERING_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED', 'INSPECTION_DONE', 'GENERATION_METER_ON'] } };
   if (role === 'AE') return { assignedAE: userId };
   if (role === 'CP') return { assignedCP: userId };
   if (role === 'RM') return { assignedRM: userId };
@@ -15,26 +15,26 @@ export function caseVisibility(role: ProcessRole, userId: string): Record<string
   const stages: Partial<Record<ProcessRole, ProcessStatus[]>> = {
     OH: ['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE', 'MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'INSTALLATION_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED']
   };
-  return { status: { $in: stages[role] ?? [] } };
+  return { status: { $in: stages[role === 'AOH' ? 'OH' : role] ?? [] } };
 }
 
 /** BH and DISCOM may view cases across the pipeline without gaining new write access. */
 export function caseReadVisibility(role: ProcessRole, userId: string): Record<string, unknown> {
-  return role === 'BH' || role === 'DISCOM' ? {} : caseVisibility(role, userId);
+  return role === 'BH' || role === 'ABDH' || role === 'DISCOM' || role === 'ACCOUNTANT' ? {} : caseVisibility(role, userId);
 }
 
 /** Stage options follow the case-read scope. */
 export function visibleCaseStages(role: ProcessRole, userId: string): ProcessStatus[] {
   const scope = caseReadVisibility(role, userId);
   const status = scope.status as { $in?: ProcessStatus[] } | undefined;
-  return STATUSES.filter(stage => stage !== 'BANK_LOAN' && (!status?.$in || status.$in.includes(stage)));
+  return STATUSES.filter(stage => !['BANK_LOAN', 'SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(stage) && (!status?.$in || status.$in.includes(stage)));
 }
 
 /** Workflow overview shows stages owned by the role or where the role can act. */
 export function overviewCaseStages(role: ProcessRole, userId: string): ProcessStatus[] {
-  const visible = visibleCaseStages(role, userId);
-  if (role === 'MD' || role === 'PC' || role === 'CP' || role === 'RM') return visible;
-  return visible.filter(stage => (stage === 'BANK_LOAN_DONE' && (role === 'AH' || role === 'AE')) || currentResponsibleRoles(stage, true).includes(role) || availableTransitions(stage, role, true, true).length > 0);
+  const visible = visibleCaseStages(role, userId).filter(stage => !['SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(stage));
+  if (role === 'MD' || role === 'PC' || role === 'CP' || role === 'RM' || role === 'ACCOUNTANT') return visible;
+  return visible.filter(stage => (stage === 'BANK_LOAN_DONE' && (role === 'AH' || role === 'AE')) || currentResponsibleRoles(stage, true).includes(canonicalRole(role === 'ABDH' ? 'BH' : role === 'AOH' ? 'OH' : role)) || availableTransitions(stage, role, true, true).length > 0);
 }
 
 type Reference = { toString(): string } | null | undefined;

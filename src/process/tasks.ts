@@ -1,4 +1,4 @@
-import type { ProcessRole } from './roles.js';
+import { canonicalRole, type ProcessRole } from './roles.js';
 import type { ProcessStatus } from './workflow.js';
 
 /** Current responsibility only; historical tasks remain in case history. */
@@ -12,10 +12,8 @@ const owners: Record<ProcessStatus, ProcessRole[]> = {
 };
 
 export function currentResponsibleRoles(status: ProcessStatus, outstanding: boolean): ProcessRole[] {
-  if (status === 'SUBSIDY_DONE' && outstanding) return ['BH', 'DISCOM', 'BE'];
-  const roles = new Set(owners[status] ?? []);
-  if (roles.has('BH') || roles.has('DISCOM')) { roles.add('BH'); roles.add('DISCOM'); }
-  return [...roles];
+  if (status === 'SUBSIDY_DONE' && outstanding) return ['BH', 'BE'];
+  return [...new Set((owners[status] ?? []).map(canonicalRole))];
 }
 
 export function currentDepartments(status: ProcessStatus, outstanding: boolean): string[] {

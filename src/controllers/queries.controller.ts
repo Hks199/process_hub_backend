@@ -6,7 +6,7 @@ import { ProcessCustomerModel } from '../models/process-customer.model.js';
 import { caseReadVisibility } from '../process/access.js';
 import { ProcessCaseModel } from '../process/process-case.model.js';
 import { decodeCaseCursor, encodeCaseCursor } from '../process/pagination.js';
-import { PROCESS_ROLES, type ProcessRole } from '../process/roles.js';
+import { PROCESS_ROLES, canonicalRole, type ProcessRole } from '../process/roles.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
 import { actor, fail, id, populateCustomers } from './api.shared.js';
 
@@ -61,8 +61,8 @@ export const getRecipients:RequestHandler = async(req,res) => {
     if (!item.assignedVendor || !await ProcessCaseModel.exists({ _id:item._id, ...caseReadVisibility('VDR',item.assignedVendor.toString()) })) return res.json([]);
     vendorFilter={_id:item.assignedVendor};
   }
-  const people=await ProcessUserModel.find({role: role as ProcessRole,isActive:true,...vendorFilter,...(['VDR','CP','RM'].includes(role)?{}:{_id:{$ne:new Types.ObjectId(user.id)}})}).select('name role').sort({name:1,_id:1}).lean();
-  res.json(people.filter(person=>person._id.toString()!==user.id));
+  const people=await ProcessUserModel.find({role: role === 'BH' || role === 'DISCOM' ? { $in: ['BH', 'DISCOM'] } : role as ProcessRole,isActive:true,...vendorFilter,...(['VDR','CP','RM'].includes(role)?{}:{_id:{$ne:new Types.ObjectId(user.id)}})}).select('name role').sort({name:1,_id:1}).lean();
+  res.json(people.filter(person=>person._id.toString()!==user.id).map(person=>({...person,role:canonicalRole(person.role)})));
 };
 export const listQueries:RequestHandler = async(req,res) => {
   const user=actor(req),scope=await queryScope(user);let cursor:ReturnType<typeof decodeCaseCursor>;

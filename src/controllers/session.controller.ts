@@ -1,3 +1,4 @@
+import { canonicalRole } from '../process/roles.js';
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { randomUUID } from 'node:crypto';
 import { logger } from '../config/logger.js';
@@ -47,7 +48,7 @@ export const postApiAuthChangePassword: RequestHandler = async (req, res) => {
 
 const profileFields = { name: 160, jobTitle: 120, department: 120, location: 120, contactPhone: 40, bio: 1000 } as const;
 function profileView(user: any) {
-  return { name: user.name, email: user.email, mobile: user.mobile || '', employeeId: user.employeeId || '', role: user.role,
+  return { name: user.name, email: user.email, mobile: user.mobile || '', employeeId: user.employeeId || '', role: canonicalRole(user.role),
     jobTitle: user.jobTitle || '', department: user.department || '', location: user.location || '', contactPhone: user.contactPhone || '', bio: user.bio || '', photoAvailable: !!user.profilePhotoKey, createdAt: user.createdAt };
 }
 async function self(userId: string) {

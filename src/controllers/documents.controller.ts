@@ -19,7 +19,7 @@ export const getApiCasesByidDocuments: RequestHandler = async (req, res) => {
   const item = await getCase(req);
   const management = item.customerSource === 'MANAGEMENT' ? await CustomerDocumentModel.find({ customer: item.customer }).select('documentType fileName mimeType verificationStatus uploadedAt').lean() : [];
   const decisions = new Map((item.adminReview?.documentReviews ?? []).map(review => [review.document.toString(), review.decision]));
-  res.json([...management.map(d => ({ ...d, verificationStatus: decisions.get(d._id.toString()) ?? 'PENDING' })), ...item.documents.filter(d => !['PPA_AGREEMENT', 'CSPDCL_APPLICATION'].includes(d.documentType) || ['MD', 'PC', 'AH', 'DISCOM', 'BH'].includes(actor(req).role)).map(d => ({ _id: d._id, documentType: d.documentType, fileName: d.fileName, mimeType: d.mimeType, verificationStatus: d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' ? (item.bankApprovalReview?.document?.toString() === d._id.toString() ? item.bankApprovalReview?.decision ?? 'PENDING' : 'PENDING') : decisions.get(d._id.toString()) ?? 'PENDING', uploadedAt: d.updatedAt, source: d.source }))]);
+  res.json([...management.map(d => ({ ...d, verificationStatus: decisions.get(d._id.toString()) ?? 'PENDING' })), ...item.documents.filter(d => !['PPA_AGREEMENT', 'CSPDCL_APPLICATION'].includes(d.documentType) || ['MD', 'PC', 'AH', 'DISCOM', 'BH', 'ABDH'].includes(actor(req).role)).map(d => ({ _id: d._id, documentType: d.documentType, fileName: d.fileName, mimeType: d.mimeType, verificationStatus: d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' ? (item.bankApprovalReview?.document?.toString() === d._id.toString() ? item.bankApprovalReview?.decision ?? 'PENDING' : 'PENDING') : decisions.get(d._id.toString()) ?? 'PENDING', uploadedAt: d.updatedAt, source: d.source }))]);
 };
 
 export const getApiCasesByidDocumentsBydocumentId: RequestHandler = async (req, res) => {
@@ -120,7 +120,7 @@ export const putApiCasesByidDocumentsBytypeContent: RequestHandler = async (req,
 export const getApiCasesByidUploadsPending: RequestHandler = async (req, res) => {
   const user = actor(req); requireRole(user, 'OE', 'OH', 'VDR', 'MD', 'PC');
   const item = await getCase(req);
-  res.json(item.pendingUploads.filter(upload => upload.uploadedBy.toString() === user.id && !!upload.uploadedAt && !!upload.sha256 && (user.role === 'MD' || user.role === 'PC' || ['OE', 'OH'].includes(user.role) && upload.kind === 'INSTALLATION_PHOTO' || user.role === 'VDR' && ['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].includes(upload.kind))).map(upload => ({ uploadId: upload._id, key: upload.key, kind: upload.kind, category: upload.category, contentType: upload.contentType, uploadedAt: upload.uploadedAt })));
+  res.json(item.pendingUploads.filter(upload => upload.uploadedBy.toString() === user.id && !!upload.uploadedAt && !!upload.sha256 && (user.role === 'MD' || user.role === 'PC' || ['OE', 'OH', 'AOH'].includes(user.role) && upload.kind === 'INSTALLATION_PHOTO' || user.role === 'VDR' && ['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].includes(upload.kind))).map(upload => ({ uploadId: upload._id, key: upload.key, kind: upload.kind, category: upload.category, contentType: upload.contentType, uploadedAt: upload.uploadedAt })));
 };
 
 export const postApiCasesByidUploads: RequestHandler = async (req, res) => {

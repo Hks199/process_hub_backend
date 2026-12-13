@@ -65,7 +65,7 @@ export const getApiCasesPage: RequestHandler = async (req, res) => {
   if (stage !== undefined && (typeof stage !== 'string' || !visibleCaseStages(actor(req).role, actor(req).id).includes(stage as ProcessStatus))) fail(400, 'Invalid stage');
   // Aggregation does not perform Mongoose's normal ObjectId casting.
   const countFilter = { ...filter };
-  for (const field of ['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor', 'assignedCP', 'assignedRM']) {
+  for (const field of ['assignedAE', 'assignedABDH', 'assignedBE', 'assignedAOH', 'assignedOE', 'assignedVendor', 'assignedCP', 'assignedRM']) {
     if (typeof countFilter[field] === 'string') countFilter[field] = new Types.ObjectId(countFilter[field] as string);
   }
   const counts = await ProcessCaseModel.aggregate<{ _id: string; count: number }>([
@@ -103,7 +103,7 @@ export const getCaseVendors: RequestHandler = async (req, res) => {
   const user = actor(req);
   const scope = caseReadVisibility(user.role, user.id);
   // Aggregation does not cast assignment IDs as normal Mongoose queries do.
-  for (const field of ['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor', 'assignedCP', 'assignedRM']) {
+  for (const field of ['assignedAE', 'assignedABDH', 'assignedBE', 'assignedAOH', 'assignedOE', 'assignedVendor', 'assignedCP', 'assignedRM']) {
     if (typeof scope[field] === 'string') scope[field] = new Types.ObjectId(scope[field] as string);
   }
   const references = await ProcessCaseModel.aggregate([
@@ -130,13 +130,13 @@ export const getApiCasesByid: RequestHandler = async (req, res) => {
   const outstanding = (item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0)) > verifiedPaise(item.disbursements);
   const adminView = ['MD', 'PC', 'AH', 'AE'].includes(user.role);
   const readiness = adminView ? await documentReadiness(item) : undefined;
-  const customerFields = adminView
+  const customerFields = (adminView || user.role === 'ACCOUNTANT')
     ? 'customerName customerCode mobileNumber alternateNumber siteAddress requiredCapacityKW panelBrand panelQuantity panelCapacity panelTechnology rate batteryInverter directInverter systemType phase category paymentMode district state email remark coApplicantName coApplicantRelation editHistory __v'
     : 'customerName customerCode mobileNumber siteAddress requiredCapacityKW panelBrand panelQuantity panelCapacity panelTechnology batteryInverter directInverter systemType phase district state';
   await item.populate({ path: 'customer', model: item.customerSource === 'PROCESS' ? ProcessCustomerModel : CustomerModel, select: customerFields });
-  await item.populate(['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor', 'selectedVendor', 'assignedCP', 'assignedRM'].map(path => ({ path, select: 'name role' })));
+  await item.populate(['assignedAE', 'assignedABDH', 'assignedBE', 'assignedAOH', 'assignedOE', 'assignedVendor', 'selectedVendor', 'assignedCP', 'assignedRM'].map(path => ({ path, select: 'name role' })));
   await item.populate('history.actor', 'name role');
-  if (['MD', 'PC', 'AH', 'BH', 'DISCOM', 'BE', 'VDR'].includes(user.role)) await item.populate(['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: 'name role' })));
+  if (['MD', 'PC', 'AH', 'BH', 'ABDH', 'DISCOM', 'BE', 'VDR', 'ACCOUNTANT'].includes(user.role)) await item.populate(['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: 'name role' })));
   const result = await resolveActivityNames(caseResponse(item, user));
   res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: availableTransitions(item.status as ProcessStatus, user.role, assigned, outstanding) });
 };
@@ -144,7 +144,7 @@ export const getApiCasesByid: RequestHandler = async (req, res) => {
 export const postApiCasesByidReview: RequestHandler = async (req, res) => {
   const reviewer = actor(req); requireRole(reviewer, 'MD', 'PC', 'AH', 'BH'); const item = await getCase(req);
   const documentId = req.body?.documentId ? id(req.body.documentId) : undefined;
-  if (reviewer.role === 'BH' || reviewer.role === 'DISCOM') {
+  if (reviewer.role === 'BH' || reviewer.role === 'ABDH' || reviewer.role === 'DISCOM') {
     if (!documentId || item.status !== 'BANK_LOAN_DONE') fail(400, 'Bank approval review is available at Bank Loan Online Done');
     const document = item.documents.find(d => d._id.toString() === documentId && d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && ['CLEAN', 'NOT_SCANNED'].includes(d.scanStatus ?? '') && d.key);
     if (!document) fail(404, 'Current approval letter PDF not found');
@@ -156,7 +156,7 @@ export const postApiCasesByidReview: RequestHandler = async (req, res) => {
     await item.save(); return res.json(caseResponse(item, reviewer));
   }
   if (documentId) {
-    if (item.documents.some(d => d._id.toString() === documentId && d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION')) fail(403, 'The approval letter must be reviewed by BH');
+    if (item.documents.some(d => d._id.toString() === documentId && d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION')) fail(403, 'The approval letter must be reviewed by BDH');
     const decision = text(req.body?.decision, 20);
     if (!['VERIFIED', 'REJECTED'].includes(decision)) fail(400, 'Choose VERIFIED or REJECTED');
     if (!item.documents.some(d => d._id.toString() === documentId) && !(item.customerSource === 'MANAGEMENT' && await CustomerDocumentModel.exists({ _id: documentId, customer: item.customer }))) fail(404, 'Document not found');
@@ -173,16 +173,21 @@ export const postApiCasesByidReview: RequestHandler = async (req, res) => {
 };
 
 export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
-  const item = await getCase(req), user = actor(req), target = text(req.body?.role, 10), userId = id(req.body?.userId);
-  const targetRoles: Record<string, { field: 'assignedAE' | 'assignedBE' | 'assignedOE' | 'assignedVendor' | 'assignedCP' | 'assignedRM'; roles: ProcessRole[] }> = {
-    CP: { field: 'assignedCP', roles: ['AH'] }, RM: { field: 'assignedRM', roles: ['AH'] }, AE: { field: 'assignedAE', roles: ['AH'] }, BE: { field: 'assignedBE', roles: ['BH'] }, OE: { field: 'assignedOE', roles: ['OH'] }, VDR: { field: 'assignedVendor', roles: ['OH'] }
+  const user = actor(req), target = text(req.body?.role, 10), userId = id(req.body?.userId);
+  const item = target === 'ABDH' && ['BH', 'ABDH', 'DISCOM'].includes(user.role)
+    ? await ProcessCaseModel.findOne({ _id: id(req.params.id), ...caseReadVisibility(user.role, user.id) })
+    : await getCase(req);
+  if (!item) fail(404, 'Case not found');
+  const targetRoles: Record<string, { field: 'assignedAE' | 'assignedABDH' | 'assignedBE' | 'assignedAOH' | 'assignedOE' | 'assignedVendor' | 'assignedCP' | 'assignedRM'; roles: ProcessRole[] }> = {
+    AOH: { field: 'assignedAOH', roles: ['OH'] }, ABDH: { field: 'assignedABDH', roles: ['BH', 'ABDH'] }, CP: { field: 'assignedCP', roles: ['AH'] }, RM: { field: 'assignedRM', roles: ['AH'] }, AE: { field: 'assignedAE', roles: ['AH'] }, BE: { field: 'assignedBE', roles: ['BH', 'ABDH'] }, OE: { field: 'assignedOE', roles: ['OH'] }, VDR: { field: 'assignedVendor', roles: ['OH'] }
   };
   const rule = targetRoles[target]; if (!rule) return fail(400, 'Invalid assignment role');
   requireRole(user, 'MD', 'PC', ...rule.roles);
   if (target === 'AE' && !item.adminReview?.customerVerified) fail(400, 'Verify the customer details before assigning an admin executive');
   const nameAssignment = ['NAME_CHANGE', 'NAME_CORRECTION', 'NAME_CHANGE_IN_PROCESS', 'NAME_CORRECTION_IN_PROCESS'].includes(item.status);
-  if (target === 'BE' && !nameAssignment && !bankApprovalVerified(item)) fail(400, 'BH must verify the current Digital Approval Letter And Quotation before assigning a BANK and DISCOM Executive');
+  if (target === 'BE' && !nameAssignment && !bankApprovalVerified(item)) fail(400, 'BDH must verify the current Digital Approval Letter And Quotation before assigning a BANK and DISCOM Executive');
   if (target === 'BE' && !nameAssignment && !['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status)) fail(400, 'Bank assignment is not available at this stage');
+  if (target === 'AOH' && !['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE', 'MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'INSTALLATION_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED'].includes(item.status)) fail(400, 'Assistant Operation Head assignment is unavailable at this stage');
   if (target === 'OE' && !['MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS'].includes(item.status)) fail(400, 'Assign an operation executive after material dispatch');
   if (target === 'VDR' && (!['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(item.status) || verifiedPaise(item.disbursements) <= 0)) fail(400, 'Vendor assignment requires a verified disbursement');
   const assignee = await ProcessUserModel.findOne({ _id: userId, role: target as ProcessRole, isActive: true }).select('name').lean();
