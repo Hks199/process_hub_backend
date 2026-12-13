@@ -131,8 +131,8 @@ export const getApiCasesByid: RequestHandler = async (req, res) => {
   const adminView = ['MD', 'PC', 'AH', 'AE'].includes(user.role);
   const readiness = adminView ? await documentReadiness(item) : undefined;
   const customerFields = adminView
-    ? 'customerName customerCode mobileNumber alternateNumber siteAddress requiredCapacityKW panelBrand panelTechnology systemType phase category paymentMode district state email remark coApplicantName coApplicantRelation editHistory __v'
-    : 'customerName customerCode mobileNumber siteAddress requiredCapacityKW panelBrand panelTechnology systemType phase district state';
+    ? 'customerName customerCode mobileNumber alternateNumber siteAddress requiredCapacityKW panelBrand panelQuantity panelCapacity panelTechnology rate batteryInverter directInverter systemType phase category paymentMode district state email remark coApplicantName coApplicantRelation editHistory __v'
+    : 'customerName customerCode mobileNumber siteAddress requiredCapacityKW panelBrand panelQuantity panelCapacity panelTechnology batteryInverter directInverter systemType phase district state';
   await item.populate({ path: 'customer', model: item.customerSource === 'PROCESS' ? ProcessCustomerModel : CustomerModel, select: customerFields });
   await item.populate(['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor', 'selectedVendor', 'assignedCP', 'assignedRM'].map(path => ({ path, select: 'name role' })));
   await item.populate('history.actor', 'name role');

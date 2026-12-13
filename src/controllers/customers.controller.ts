@@ -1,11 +1,14 @@
 import type { RequestHandler } from 'express';
-import { randomUUID } from 'node:crypto';
+import { Types } from 'mongoose';
+import { ProcessUserModel } from '../process/process-user.model.js';
+import { PROCESS_ROLE_LABELS } from '../process/roles.js';
+import { newCustomerCode } from '../process/customer-code.js';
 import { CustomerModel } from '../models/customer.model.js';
 import { ProcessCustomerModel } from '../models/process-customer.model.js';
 import { normalizeMobile } from '../process/identity.js';
 import { ProcessCaseModel } from '../process/process-case.model.js';
 import { customerImportKey, DOCUMENT_COLUMNS, googleDriveLink } from '../services/workbook.js';
-import { actor,fail,getCase,requireRole,text } from './api.shared.js';
+import { actor,fail,getCase,id,notifyCase,requireRole,text } from './api.shared.js';
 
 export const getApiCustomers: RequestHandler = async (req, res) => {
   requireRole(actor(req), 'MD', 'PC', 'AH');
@@ -42,6 +45,17 @@ export const postApiProcessCustomers: RequestHandler = async (req, res) => {
     }
   }
   if (optional.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(optional.email)) fail(400, 'Invalid email');
+  for (const field of ['panelBrand', 'panelQuantity', 'panelCapacity', 'panelTechnology', 'rate', 'batteryInverter', 'directInverter'] as const) {
+    const value: unknown = req.body?.[field];
+    if (value === undefined || value === null || value === '') continue;
+    if (typeof value !== 'string' || value.trim().length > 120) fail(400, `Invalid ${field}`);
+    const trimmed = value.trim();
+    if (field === 'panelQuantity' && (!/^[1-9]\d{0,8}$/.test(trimmed))) fail(400, 'Panel quantity must be a positive whole number');
+    if ((field === 'panelCapacity' || field === 'rate') && (!/^\d+(?:\.\d+)?$/.test(trimmed) || !Number.isFinite(Number(trimmed)) || Number(trimmed) <= 0)) fail(400, `${field === 'rate' ? 'Rate' : 'Panel capacity'} must be a positive number`);
+    if ((field === 'batteryInverter' || field === 'directInverter') && !['Yes','No'].includes(trimmed)) fail(400, `Invalid ${field}`);
+    optional[field] = trimmed;
+  }
+
   const submittedDocuments: unknown = req.body?.documents ?? [];
   if (!Array.isArray(submittedDocuments) || submittedDocuments.length > Object.keys(DOCUMENT_COLUMNS).length) fail(400, 'Invalid documents');
   const seen = new Set<string>();
@@ -54,13 +68,28 @@ export const postApiProcessCustomers: RequestHandler = async (req, res) => {
     try { link = googleDriveLink(url); } catch { fail(400, `Invalid Google Drive link for ${documentType}`); }
     return { documentType, url: link!, source: 'LINK' as const, fileName: documentType, updatedBy: actor(req).id };
   });
+  const assignees: { role: 'CP' | 'RM'; userId: string; name: string }[] = [];
+  for (const [field, role] of [['assignedCP', 'CP'], ['assignedRM', 'RM']] as const) {
+    const input: unknown = req.body?.[field];
+    if (input === undefined || input === null || input === '') continue;
+    const userId = id(input);
+    const person = await ProcessUserModel.findOne({ _id: userId, role, isActive: true }).select('name').lean();
+    if (!person) fail(400, `Select an active ${PROCESS_ROLE_LABELS[role]}`);
+    assignees.push({ role, userId, name: person.name });
+  }
   await ProcessCustomerModel.createIndexes();
   const importKey = customerImportKey(name, mobile);
-  const result = await ProcessCustomerModel.findOneAndUpdate({ importKey }, { $setOnInsert: { customerName: name.trim(), mobileNumber: mobile.trim(), ...optional, ...(capacity === undefined ? {} : { requiredCapacityKW: capacity }), importKey, customerCode: `PH-${randomUUID()}`, createdBy: actor(req).id } }, { upsert: true, new: true, runValidators: true, includeResultMetadata: true });
+  const result = await ProcessCustomerModel.findOneAndUpdate({ importKey }, { $setOnInsert: { customerName: name.trim(), mobileNumber: mobile.trim(), ...optional, ...(capacity === undefined ? {} : { requiredCapacityKW: capacity }), importKey, customerCode: newCustomerCode(), createdBy: actor(req).id } }, { upsert: true, new: true, runValidators: true, includeResultMetadata: true });
   const customer = result.value;
   if (!customer) throw new Error('Could not create customer');
   if (await ProcessCaseModel.exists({ customer: customer._id })) fail(409, 'A customer with this name and mobile number already exists');
-  const item = await ProcessCaseModel.create({ customer: customer._id, customerSource: 'PROCESS', documents, history: [{ kind: 'STATUS', actor: actor(req).id, toStatus: 'ADMIN_REVIEW', remark: 'Customer created' }] });
+  const item = new ProcessCaseModel({ customer: customer._id, customerSource: 'PROCESS', documents, history: [{ kind: 'STATUS', actor: actor(req).id, toStatus: 'ADMIN_REVIEW', remark: 'Customer created' }] });
+  for (const person of assignees) {
+    item.set(person.role === 'CP' ? 'assignedCP' : 'assignedRM', new Types.ObjectId(person.userId));
+    item.history.push({ kind: 'ASSIGNMENT', actor: new Types.ObjectId(actor(req).id), actorName: actor(req).name, actorRole: actor(req).role, at: new Date(), before: { role: person.role, userName: 'Unassigned' }, after: { role: person.role, userId: person.userId, userName: person.name } });
+    notifyCase(item, `Case assigned to ${PROCESS_ROLE_LABELS[person.role]}`, undefined, new Types.ObjectId(person.userId));
+  }
+  await item.save();
   res.status(201).json({ customer: { id: customer.id, customerName: customer.customerName, customerCode: customer.customerCode, mobileNumber: customer.mobileNumber }, caseId: item.id });
 };
 

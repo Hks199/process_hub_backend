@@ -1,3 +1,4 @@
+import { newCustomerCode } from '../process/customer-code.js';
 import type { RequestHandler } from 'express';
 import { createHash,randomUUID } from 'node:crypto';
 import { GetObjectCommand,PutObjectCommand } from '@aws-sdk/client-s3';
@@ -116,7 +117,7 @@ export const postApiImportsCustomersConfirm: RequestHandler = async (req, res) =
   await ImportJobModel.updateOne({ _id: job._id }, { $set: { workbookStorageStatus: 'STORED' } });
   for (const row of rows) {
     if (row.errors.length) { results.push({ row: row.row, status: 'INVALID', errors: row.errors }); continue; }
-    const update = await ProcessCustomerModel.findOneAndUpdate({ importKey: row.importKey }, { $setOnInsert: { ...row.customer, importKey: row.importKey, customerCode: `PH-${randomUUID()}`, createdBy: actor(req).id } }, { upsert: true, new: true, runValidators: true, includeResultMetadata: true });
+    const update = await ProcessCustomerModel.findOneAndUpdate({ importKey: row.importKey }, { $setOnInsert: { ...row.customer, importKey: row.importKey, customerCode: newCustomerCode(), createdBy: actor(req).id } }, { upsert: true, new: true, runValidators: true, includeResultMetadata: true });
     const customer = update.value;
     if (!customer) throw new Error('Could not create imported customer');
     const existingCase = await ProcessCaseModel.exists({ customer: customer._id });
