@@ -1,4 +1,4 @@
-﻿import { spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
@@ -9,7 +9,7 @@ const dir = await mkdtemp(path.join(workspace, '.phase14-mongo-'));
 const children = [];
 const binary = process.env.PROCESS_HUB_TEST_MONGOD || 'mongod';
 const env = { ...process.env, PROCESS_HUB_ALLOW_LOCAL_TEST: '1', LOG_LEVEL: 'silent' };
-const tests = ['root','identity','workflow-api','admin-bank','bank-loan','vendor-filter','financial','materials','material-master','installation','subsidy','phase11','performance','lifecycle','import','profile','queries','role-parity','partners','bulk-users'];
+const tests = ['root','identity','workflow-api','admin-bank','bank-loan','vendor-filter','financial','materials','material-master','installation','subsidy','phase11','performance','lifecycle','import','profile','queries','role-parity','partners','bulk-users','quotation'];
 
 async function checkFree(port) {
   await new Promise((resolve, reject) => {
