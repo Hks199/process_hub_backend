@@ -45,7 +45,7 @@ export const postApiProcessCustomers: RequestHandler = async (req, res) => {
     }
   }
   if (optional.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(optional.email)) fail(400, 'Invalid email');
-  for (const field of ['panelBrand', 'panelQuantity', 'panelCapacity', 'panelTechnology', 'rate', 'batteryInverter', 'directInverter'] as const) {
+  for (const field of ['panelBrand', 'panelQuantity', 'panelCapacity', 'panelTechnology', 'rate', 'batteryInverter', 'directInverter', 'paymentMode'] as const) {
     const value: unknown = req.body?.[field];
     if (value === undefined || value === null || value === '') continue;
     if (typeof value !== 'string' || value.trim().length > 120) fail(400, `Invalid ${field}`);
@@ -53,6 +53,7 @@ export const postApiProcessCustomers: RequestHandler = async (req, res) => {
     if (field === 'panelQuantity' && (!/^[1-9]\d{0,8}$/.test(trimmed))) fail(400, 'Panel quantity must be a positive whole number');
     if ((field === 'panelCapacity' || field === 'rate') && (!/^\d+(?:\.\d+)?$/.test(trimmed) || !Number.isFinite(Number(trimmed)) || Number(trimmed) <= 0)) fail(400, `${field === 'rate' ? 'Rate' : 'Panel capacity'} must be a positive number`);
     if ((field === 'batteryInverter' || field === 'directInverter') && !['Yes','No'].includes(trimmed)) fail(400, `Invalid ${field}`);
+    if (field === 'paymentMode' && !['Cash', 'Bank Loan'].includes(trimmed)) fail(400, 'Payment mode must be Cash or Bank Loan');
     optional[field] = trimmed;
   }
 

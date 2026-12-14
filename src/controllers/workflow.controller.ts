@@ -66,6 +66,9 @@ export const transitionCase: RequestHandler = async (req, res) => {
   }
   try { validateTransition({ from: item.status as ProcessStatus, to, role: user.role, assigned, remark: text(req.body?.remark, 1000), utr: text(req.body?.utr, 100), loanAmount, disbursementAmount: amount, attachmentKeys: keys, minimumInstallationPhotos, hasOutstandingLoan: storedLoanPaise > totalPaidPaise }); }
   catch (error) { return fail(400, (error as Error).message); }
+  if (to === 'QUOTATION_SENT' && !item.documents.some(d => d.documentType === 'CUSTOMER_QUOTATION' && d.source === 'S3' && d.key)) fail(400, 'Generate a customer quotation before marking it sent');
+  if (item.status === 'CUSTOMER_VERIFICATION_DONE' && ['LOGIN_DONE', 'NAME_CHANGE', 'NAME_CORRECTION'].includes(to) && (!item.adminReview?.customerVerified || !item.assignedAE)) fail(400, 'Verify customer details and assign an admin executive before continuing');
+  if (to === 'CUSTOMER_VERIFICATION_DONE') item.set('adminReview.customerVerified', true);
   if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && !bankApprovalVerified(item)) fail(400, 'BDH must verify the current Digital Approval Letter And Quotation before bank submission');
   if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && !item.assignedBE) fail(400, 'Assign a BANK and DISCOM Executive before submitting documents to the bank');
   if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && (!item.bankProgress?.status || ['NOT_STARTED', 'DOCUMENT_PREPARATION'].includes(item.bankProgress.status))) item.set('bankProgress.status', 'DOCUMENT_SENT_TO_BANK');

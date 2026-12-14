@@ -165,6 +165,7 @@ export const postApiCasesByidReview: RequestHandler = async (req, res) => {
     item.history.push({ kind: 'REVIEW', actor: new Types.ObjectId(actor(req).id), at: new Date(), after: review });
   } else {
     if (typeof req.body?.customerVerified !== 'boolean') fail(400, 'Customer verification is required');
+    if (['ADMIN_REVIEW', 'QUOTATION_SENT'].includes(item.status) && req.body.customerVerified) fail(400, 'Mark Customer Verification Done after the quotation has been sent');
     const before = item.adminReview?.customerVerified ?? false;
     item.set('adminReview.customerVerified', req.body.customerVerified);
     item.history.push({ kind: 'REVIEW', actor: new Types.ObjectId(actor(req).id), at: new Date(), before: { customerVerified: before }, after: { customerVerified: req.body.customerVerified } });
@@ -183,6 +184,7 @@ export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
   };
   const rule = targetRoles[target]; if (!rule) return fail(400, 'Invalid assignment role');
   requireRole(user, 'MD', 'PC', ...rule.roles);
+  if (target === 'AE' && ['ADMIN_REVIEW', 'QUOTATION_SENT'].includes(item.status)) fail(400, 'Complete customer verification after sending the quotation before assigning an admin executive');
   if (target === 'AE' && !item.adminReview?.customerVerified) fail(400, 'Verify the customer details before assigning an admin executive');
   const nameAssignment = ['NAME_CHANGE', 'NAME_CORRECTION', 'NAME_CHANGE_IN_PROCESS', 'NAME_CORRECTION_IN_PROCESS'].includes(item.status);
   if (target === 'BE' && !nameAssignment && !bankApprovalVerified(item)) fail(400, 'BDH must verify the current Digital Approval Letter And Quotation before assigning a BANK and DISCOM Executive');

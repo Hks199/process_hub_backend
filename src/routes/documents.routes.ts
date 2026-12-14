@@ -1,12 +1,16 @@
 import express from 'express';
 import * as handlers from '../controllers/documents.controller.js';
 import * as quotation from '../controllers/quotation.controller.js';
+import * as quotationManagement from '../controllers/quotation-management.controller.js';
 
 const router = express.Router();
 router.get('/api/quotation-config', quotation.getQuotationConfig);
 router.get('/api/quotation-subsidy-presets', quotation.getSubsidyPresets);
 router.put('/api/quotation-config', quotation.putQuotationConfig);
 router.post('/api/cases/:id/quotations', quotation.createQuotation);
+router.get('/api/cases/:id/quotations/:documentId', quotationManagement.getQuotationDetails);
+router.put('/api/cases/:id/quotations/:documentId', quotationManagement.updateQuotation);
+router.delete('/api/cases/:id/quotations/:documentId', quotationManagement.deleteQuotation);
 router.get('/api/cases/:id/quotations/:documentId/share', quotation.shareQuotation);
 router.get('/api/cases/:id/quotations/:documentId/content', quotation.downloadQuotation);
 router.post('/api/cases/:id/ppa', handlers.postApiCasesByidPpa);

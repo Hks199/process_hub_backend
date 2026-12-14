@@ -121,7 +121,7 @@ test('workflow overview stages follow role responsibilities while preserving cas
   assert.ok(overviewCaseStages('AE', 'user').includes('NAME_MODIFICATION_DONE'));
   for (const role of ['AH', 'AE']) {
     assert.ok(overviewCaseStages(role, 'user').includes('BANK_LOAN_DONE'));
-    assert.deepEqual(availableTransitions('ADMIN_REVIEW', role, true, false), ['LOGIN_DONE', 'NAME_CHANGE', 'NAME_CORRECTION']);
+    assert.deepEqual(availableTransitions('CUSTOMER_VERIFICATION_DONE', role, true, false), ['LOGIN_DONE', 'NAME_CHANGE', 'NAME_CORRECTION']);
     assert.deepEqual(availableTransitions('LOGIN_DONE', role, true, false), ['BANK_LOAN_DONE']);
   }
   assert.ok(!overviewCaseStages('AE', 'user').includes('DCR_DONE'));
@@ -147,17 +147,19 @@ test('assignment checks use the specific role and acting user', () => {
 });
 
 test('available next stages respect role, assignment and outstanding loan', () => {
-  assert.deepEqual(availableTransitions('ADMIN_REVIEW', 'AE', false, false), []);
-  assert.deepEqual(availableTransitions('ADMIN_REVIEW', 'AE', true, false), ['LOGIN_DONE', 'NAME_CHANGE', 'NAME_CORRECTION']);
+  assert.deepEqual(availableTransitions('ADMIN_REVIEW', 'AH', true, false), ['QUOTATION_SENT']);
+  assert.deepEqual(availableTransitions('QUOTATION_SENT', 'AH', true, false), ['CUSTOMER_VERIFICATION_DONE']);
+  assert.deepEqual(availableTransitions('CUSTOMER_VERIFICATION_DONE', 'AE', false, false), []);
+  assert.deepEqual(availableTransitions('CUSTOMER_VERIFICATION_DONE', 'AE', true, false), ['LOGIN_DONE', 'NAME_CHANGE', 'NAME_CORRECTION']);
   assert.deepEqual(availableTransitions('SUBSIDY_DONE', 'BE', true, false), []);
   assert.deepEqual(availableTransitions('SUBSIDY_DONE', 'BE', true, true), []);
   for (const role of ['MD', 'PC', 'AH', 'AE']) assert.deepEqual(availableTransitions('GENERATION_METER_ON', role, true, true), []);
 });
 
 test('executive must be assigned and cannot skip a stage', () => {
-  assert.throws(() => validateTransition({ from: 'ADMIN_REVIEW', to: 'LOGIN_DONE', role: 'AE', assigned: false }));
+  assert.throws(() => validateTransition({ from: 'CUSTOMER_VERIFICATION_DONE', to: 'LOGIN_DONE', role: 'AE', assigned: false }));
   assert.throws(() => validateTransition({ from: 'ADMIN_REVIEW', to: 'BANK_LOAN', role: 'AE', assigned: true }));
-  assert.doesNotThrow(() => validateTransition({ from: 'ADMIN_REVIEW', to: 'LOGIN_DONE', role: 'AE', assigned: true }));
+  assert.doesNotThrow(() => validateTransition({ from: 'CUSTOMER_VERIFICATION_DONE', to: 'LOGIN_DONE', role: 'AE', assigned: true }));
 });
 
 test('DISCOM completes name modification before admin sends the case to bank', () => {

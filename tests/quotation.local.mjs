@@ -19,13 +19,15 @@ try{
  const passwordHash=await bcrypt.hash('password-test-123',4);
  const md=await ProcessUserModel.create({name:'Director',email:'md@test.example',role:'MD',isRoot:true,passwordHash});
  await ProcessUserModel.create({name:'Admin Head',email:'ah@test.example',role:'AH',passwordHash});
- await ProcessUserModel.create({name:'Admin Executive',email:'ae@test.example',role:'AE',passwordHash});
+ const aeUser=await ProcessUserModel.create({name:'Admin Executive',email:'ae@test.example',role:'AE',passwordHash});
  const customer=await ProcessCustomerModel.create({customerName:'Test Customer',mobileNumber:'9999999999',siteAddress:'Test address',state:'Chhattisgarh',requiredCapacityKW:2,customerCode:'PH-QUOTE',importKey:'quote',createdBy:md.id});
  const item=await ProcessCaseModel.create({customer:customer.id,customerSource:'PROCESS',status:'ADMIN_REVIEW'});
  server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});const base=`http://127.0.0.1:${server.address().port}`;
  async function request(path,token,body,method=body?'POST':'GET'){const r=await fetch(base+path,{method,headers:{...(token?{Authorization:`Bearer ${token}`} : {}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});return {status:r.status,data:r.status===204?null:await r.json()}}
  async function login(email){const r=await request('/api/auth/login',null,{email,password:'password-test-123'});assert.equal(r.status,200);return r.data.token}
  const director=await login('md@test.example'),head=await login('ah@test.example'),exec=await login('ae@test.example');
+ const invalidPayment=await request('/api/process-customers',head,{customerName:'Invalid Payment',mobileNumber:'9999999998',paymentMode:'Cheque'});assert.equal(invalidPayment.status,400);
+ for(const [mode,number] of [['Cash','9999999997'],['Bank Loan','9999999996']]){const created=await request('/api/process-customers',head,{customerName:`Payment ${mode}`,mobileNumber:number,paymentMode:mode});assert.equal(created.status,201);const detail=await request(`/api/cases/${created.data.caseId}`,head);assert.equal(detail.status,200);assert.equal(detail.data.customer.paymentMode,mode);}
  const initial=await request('/api/quotation-config',director);assert.equal(initial.status,200);assert.equal(initial.data.rules.length,6);
  assert.equal((await request('/api/quotation-subsidy-presets',head)).status,403);const presets=await request('/api/quotation-subsidy-presets',director);assert.equal(presets.status,200);assert.equal(presets.data.length,6);
  initial.data.rules=[{state:'Chhattisgarh',minKW:1,maxKW:2,central:'78000',stateAmount:'30000'}];
@@ -33,6 +35,11 @@ try{
  assert.equal((await request('/api/quotation-config',director,initial.data,'PUT')).status,200);
  const form={date:'2026-11-23',name:'Test Customer',phone:'9999999999',address:'Test address',state:'Chhattisgarh',capacity:'2',systemType:'On-Grid',phase:'1 Phase',category:'Residential',panel:'4 x 540W',inverter:'Test inverter',battery:'Not Included',payment:'Bank Finance',advisor:'Advisor',advisorPhone:'9999999999',price:'195000',remark:''};
  assert.equal((await request(`/api/cases/${item.id}/quotations`,exec,form)).status,403);
+ const casePath=`/api/cases/${item.id}`;
+ assert.equal((await request(`${casePath}/transition`,head,{status:'LOGIN_DONE'})).status,400);
+ assert.equal((await request(`${casePath}/transition`,head,{status:'QUOTATION_SENT'})).status,400);
+ assert.equal((await request(`${casePath}/review`,head,{customerVerified:true})).status,400);
+ assert.equal((await request(`${casePath}/assign`,head,{role:'AE',userId:aeUser.id})).status,400);
  const generated=await request(`/api/cases/${item.id}/quotations`,head,form);assert.equal(generated.status,201,JSON.stringify(generated.data));assert.equal(writes.length,1);assert.equal(writes[0].ContentType,'application/pdf');
  const saved=await ProcessCaseModel.findById(item.id).lean();assert.equal(saved.documents[0].documentType,'CUSTOMER_QUOTATION');assert.equal(saved.history[0].after.quotation.centralPaise,7800000);assert.equal(saved.history[0].after.quotation.statePaise,3000000);
  assert.equal((await request(`/api/cases/${item.id}/quotations/${generated.data.documentId}/share`,exec)).status,403);
@@ -40,5 +47,21 @@ try{
  const forbidden=await fetch(base+filePath,{headers:{Authorization:`Bearer ${exec}`}});assert.equal(forbidden.status,403);
  const file=await fetch(base+filePath,{headers:{Authorization:`Bearer ${head}`}});assert.equal(file.status,200);assert.match(file.headers.get('content-type'),/application\/pdf/);assert.equal(Buffer.from(await file.arrayBuffer()).subarray(0,5).toString(),'%PDF-');
  const share=await request(`/api/cases/${item.id}/quotations/${generated.data.documentId}/share`,head);assert.equal(share.status,200);assert.equal(share.data.expiresInSeconds,86400);
+ const quotePath=`${casePath}/quotations/${generated.data.documentId}`;
+ assert.equal((await request(quotePath,exec)).status,403);
+ const original=await request(quotePath,head);assert.equal(original.status,200);assert.equal(original.data.values.name,'Test Customer');
+ assert.equal((await request(quotePath,head,{...original.data.values,expectedVersion:original.data.version+1},'PUT')).status,409);
+ const edited=await request(quotePath,head,{...original.data.values,name:'Updated Customer',price:'200000',expectedVersion:original.data.version},'PUT');assert.equal(edited.status,200,JSON.stringify(edited.data));assert.equal(edited.data.storageRemovalPending,false);
+ const updated=await request(quotePath,head);assert.equal(updated.data.values.name,'Updated Customer');assert.equal(updated.data.values.price,'200000.00');
+ assert.equal((await request(quotePath,exec,{},'DELETE')).status,403);
+ assert.equal((await request(`${casePath}/transition`,head,{status:'QUOTATION_SENT'})).status,200);
+ assert.equal((await request(`${casePath}/assign`,head,{role:'AE',userId:aeUser.id})).status,400);
+ assert.equal((await request(`${casePath}/transition`,head,{status:'CUSTOMER_VERIFICATION_DONE'})).status,200);
+ assert.equal((await request(`${casePath}/transition`,head,{status:'LOGIN_DONE'})).status,400);
+ assert.equal((await request(`${casePath}/assign`,head,{role:'AE',userId:aeUser.id})).status,200);
+ assert.equal((await request(`${casePath}/transition`,exec,{status:'LOGIN_DONE'})).status,200);
+ assert.equal((await request(quotePath,head,{},'DELETE')).status,200);
+ assert.equal((await request(quotePath,head)).status,404);
+ const audit=await ProcessCaseModel.findById(item.id).lean();assert.ok(audit.history.some(h=>h.remark?.includes('edited')));assert.ok(audit.history.some(h=>h.remark?.includes('deleted')));
  console.log('Quotation authenticated integration checks passed');
 }finally{if(server)await new Promise(resolve=>server.close(resolve));await disconnectDatabase()}

@@ -1,7 +1,7 @@
 import type { ProcessRole } from './roles.js';
 
 export const STATUSES = [
-  'ADMIN_REVIEW', 'LOGIN_DONE', 'NAME_CHANGE', 'NAME_CHANGE_IN_PROCESS', 'NAME_CORRECTION', 'NAME_CORRECTION_IN_PROCESS', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK',
+  'ADMIN_REVIEW', 'QUOTATION_SENT', 'CUSTOMER_VERIFICATION_DONE', 'LOGIN_DONE', 'NAME_CHANGE', 'NAME_CHANGE_IN_PROCESS', 'NAME_CORRECTION', 'NAME_CORRECTION_IN_PROCESS', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK',
   'DISBURSEMENT_SUBMITTED', 'DISBURSEMENT_REJECTED', 'DISBURSEMENT_DONE', 'SEND_TO_VENDOR',
   'MATERIAL_NOT_AVAILABLE', 'MATERIAL_DISPATCHED', 'INSTALLATION_HOLD',
   'INSTALLATION_IN_PROCESS', 'INSTALLATION_DONE', 'DCR_DONE',
@@ -13,9 +13,11 @@ export type ProcessStatus = typeof STATUSES[number];
 
 type Rule = { from: ProcessStatus[]; to: ProcessStatus; roles: ProcessRole[] };
 const rules: Rule[] = [
-  { from: ['ADMIN_REVIEW'], to: 'LOGIN_DONE', roles: ['AH', 'AE'] },
-  { from: ['ADMIN_REVIEW'], to: 'NAME_CHANGE', roles: ['AH', 'AE'] },
-  { from: ['ADMIN_REVIEW'], to: 'NAME_CORRECTION', roles: ['AH', 'AE'] },
+  { from: ['ADMIN_REVIEW'], to: 'QUOTATION_SENT', roles: ['AH'] },
+  { from: ['QUOTATION_SENT'], to: 'CUSTOMER_VERIFICATION_DONE', roles: ['AH'] },
+  { from: ['CUSTOMER_VERIFICATION_DONE'], to: 'LOGIN_DONE', roles: ['AH', 'AE'] },
+  { from: ['CUSTOMER_VERIFICATION_DONE'], to: 'NAME_CHANGE', roles: ['AH', 'AE'] },
+  { from: ['CUSTOMER_VERIFICATION_DONE'], to: 'NAME_CORRECTION', roles: ['AH', 'AE'] },
   { from: ['NAME_MODIFICATION_DONE'], to: 'NAME_CHANGE', roles: ['AH', 'AE', 'BH', 'DISCOM'] },
   { from: ['NAME_CORRECTION_DONE'], to: 'NAME_CORRECTION', roles: ['AH', 'AE', 'BH', 'DISCOM'] },
   { from: ['NAME_CHANGE'], to: 'NAME_CHANGE_IN_PROCESS', roles: ['BE'] },
