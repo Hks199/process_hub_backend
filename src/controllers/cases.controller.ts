@@ -15,7 +15,7 @@ import { availableTransitions,type ProcessStatus } from '../process/workflow.js'
 import { actor,bankApprovalVerified,caseResponse,dateOnly,documentReadiness,fail,getCase,id,notifyCase,populateCustomers,requireRole,resolveActivityNames,text } from './api.shared.js';
 
 export const getApiCases: RequestHandler = async (req, res) => {
-  const rows = await ProcessCaseModel.find(caseReadVisibility(actor(req).role, actor(req).id)).select('customer customerSource status subsidy.status updatedAt assignedAE').sort({ updatedAt: -1 }).limit(200).lean();
+  const rows = await ProcessCaseModel.find(caseReadVisibility(actor(req).role, actor(req).id)).select(actor(req).role === 'VDR' ? 'customer customerSource status updatedAt assignedAE' : 'customer customerSource status subsidy.status updatedAt assignedAE').sort({ updatedAt: -1 }).limit(200).lean();
   await Promise.all([populateCustomers(rows), ProcessCaseModel.populate(rows, { path: 'assignedAE', select: 'name' })]); res.json(rows);
 };
 
@@ -80,7 +80,7 @@ export const getApiCasesPage: RequestHandler = async (req, res) => {
   const total = stage ? stageCounts.find(row => row.status === stage)?.count ?? 0 : stageCounts.reduce((sum, row) => sum + row.count, 0);
   if (stage) filter.$and = [...((filter.$and as Record<string, unknown>[] | undefined) ?? []), { status: stage }];
   if (cursor) filter.$or = [{ updatedAt: { $lt: cursor.updatedAt } }, { updatedAt: cursor.updatedAt, _id: { $lt: cursor.id } }];
-  const rows = await ProcessCaseModel.find(filter).select('customer customerSource status subsidy.status updatedAt assignedAE').sort({ updatedAt: -1, _id: -1 }).limit(limit + 1).lean();
+  const rows = await ProcessCaseModel.find(filter).select(actor(req).role === 'VDR' ? 'customer customerSource status updatedAt assignedAE' : 'customer customerSource status subsidy.status updatedAt assignedAE').sort({ updatedAt: -1, _id: -1 }).limit(limit + 1).lean();
   const hasMore = rows.length > limit;
   const items = rows.slice(0, limit);
   await Promise.all([populateCustomers(items), ProcessCaseModel.populate(items, { path: 'assignedAE', select: 'name' })]);
@@ -139,11 +139,11 @@ export const getApiCasesByid: RequestHandler = async (req, res) => {
     ? 'customerName customerCode mobileNumber alternateNumber siteAddress requiredCapacityKW panelBrand panelQuantity panelCapacity panelTechnology rate batteryInverter directInverter systemType phase category paymentMode district state email remark coApplicantName coApplicantRelation editHistory __v'
     : 'customerName customerCode mobileNumber siteAddress requiredCapacityKW panelBrand panelQuantity panelCapacity panelTechnology batteryInverter directInverter systemType phase district state';
   await item.populate({ path: 'customer', model: item.customerSource === 'PROCESS' ? ProcessCustomerModel : CustomerModel, select: customerFields });
-  await item.populate(['assignedAE', 'assignedABDH', 'assignedBE', 'assignedAOH', 'assignedOE', 'assignedVendor', 'selectedVendor', 'assignedCP', 'assignedRM'].map(path => ({ path, select: 'name role' })));
+  await item.populate(['assignedAE', 'assignedABDH', 'assignedBE', 'assignedAOH', 'assignedOE', 'assignedVendor', 'selectedVendor', 'assignedCP', 'assignedRM'].map(path => ({ path, select: path === 'selectedVendor' && ['OH', 'AOH', 'MD', 'PC'].includes(user.role) ? 'name role mobile' : 'name role' })));
   await item.populate('history.actor', 'name role');
-  if (['MD', 'PC', 'BH', 'ABDH', 'DISCOM', 'BE', 'VDR', 'ACCOUNTANT'].includes(user.role)) await item.populate(['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: 'name role' })));
+  if (['MD', 'PC', 'BH', 'ABDH', 'DISCOM', 'BE', 'VDR', 'ACCOUNTANT'].includes(user.role)) await item.populate(['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: path === 'selectedVendor' && ['OH', 'AOH', 'MD', 'PC'].includes(user.role) ? 'name role mobile' : 'name role' })));
   const result = await resolveActivityNames(caseResponse(item, user));
-  res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: item.status === 'CUSTOMER_VERIFICATION_DONE' && (!item.assignedAE || !item.adminReview?.customerVerified) ? [] : availableTransitions(item.status as ProcessStatus, user.role, assigned, outstanding) });
+  res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: (item.status === 'CUSTOMER_VERIFICATION_DONE' && (!item.assignedAE || !item.adminReview?.customerVerified) ? [] : availableTransitions(item.status as ProcessStatus, user.role, assigned, outstanding)).filter(to => to !== 'SEND_TO_VENDOR' || (item.dispatchReview?.customerVerified === 'YES' && item.dispatchReview?.vendorVerified === 'YES')) });
 };
 
 export const postApiCasesByidReview: RequestHandler = async (req, res) => {

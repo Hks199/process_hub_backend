@@ -120,6 +120,7 @@ export const transitionCase: RequestHandler = async (req, res) => {
   if (['INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'INSTALLATION_DONE'].includes(to) && !item.assignedOE) fail(400, 'Assign an operation executive before updating installation');
   let vendorHandoff: { vendor: string } | undefined;
   if (to === 'SEND_TO_VENDOR') {
+    if (item.dispatchReview?.customerVerified !== 'YES' || item.dispatchReview?.vendorVerified !== 'YES') fail(400, 'Customer and vendor must both be verified before processing dispatch');
     if (totalPaidPaise <= 0) fail(400, 'A verified disbursement is required before sending to the vendor');
     if (!item.materials.length) fail(400, 'Save material requirements before sending to the vendor');
     // New cases use the vendor selected during loan processing. Legacy cases may already have a vendor assignment.

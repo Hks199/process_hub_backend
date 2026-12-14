@@ -12,8 +12,10 @@ export const getApiNotifications: RequestHandler = async (req, res) => {
   const scope = caseReadVisibility(user.role, user.id);
   for (const key of ['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor', 'assignedCP', 'assignedRM']) if (typeof scope[key] === 'string') scope[key] = new Types.ObjectId(scope[key] as string);
   const userId = new Types.ObjectId(user.id);
+  // A selected vendor can receive this alert before the case is handed over.
+  const notificationScope = user.role === 'VDR' ? { $or: [scope, { status: 'DISBURSEMENT_DONE', $or: [{ selectedVendor: userId }, { assignedVendor: userId }], 'notifications.targetUser': userId }] } : scope;
   const rows = await ProcessCaseModel.aggregate([
-    { $match: scope }, { $unwind: '$notifications' },
+    { $match: notificationScope }, { $unwind: '$notifications' },
     { $match: { $or: [{ 'notifications.targetRole': { $in: equivalentRoles(user.role) } }, { 'notifications.targetUser': userId }] } },
     { $facet: {
       items: [{ $project: { _id: 0, id: '$notifications._id', caseId: '$_id', message: '$notifications.message', createdAt: '$notifications.createdAt', read: { $in: [userId, { $ifNull: ['$notifications.readBy', []] }] } } },
@@ -37,7 +39,10 @@ export const getApiNotifications: RequestHandler = async (req, res) => {
 
 export const postApiCasesByidNotificationsBynotificationIdRead: RequestHandler = async (req, res) => {
   const user = actor(req);
-  const item = await ProcessCaseModel.findOne({ _id: id(req.params.id), ...caseReadVisibility(user.role, user.id) });
+  const userId = new Types.ObjectId(user.id);
+  const scope = caseReadVisibility(user.role, user.id);
+  const notificationScope = user.role === 'VDR' ? { $or: [scope, { status: 'DISBURSEMENT_DONE', $or: [{ selectedVendor: userId }, { assignedVendor: userId }], 'notifications.targetUser': userId }] } : scope;
+  const item = await ProcessCaseModel.findOne({ _id: id(req.params.id), ...notificationScope });
   if (!item) fail(404, 'Case not found');
   const notification = item.notifications.id(id(req.params.notificationId));
   if (!notification || ((!notification.targetRole || !equivalentRoles(user.role).includes(notification.targetRole)) && notification.targetUser?.toString() !== user.id)) fail(404, 'Notification not found');

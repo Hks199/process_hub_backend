@@ -4,6 +4,28 @@ import { MasterDataModel } from '../models/master-data.model.js';
 import { migrateLegacyMaterialSettings } from '../services/material-master-migration.js';
 import { actor,caseResponse,fail,getCase,notifyCase,requireRole,text } from './api.shared.js';
 
+export const putApiCasesByidDispatchReview: RequestHandler = async (req, res) => {
+  const user = actor(req); requireRole(user, 'OH', 'MD', 'PC'); const item = await getCase(req);
+  if (item.status !== 'DISBURSEMENT_DONE') fail(400, 'Dispatch review is available after disbursement');
+  if (!Number.isSafeInteger(req.body?.expectedVersion) || req.body.expectedVersion !== (item.__v ?? 0)) fail(409, 'The case changed; reload and review it');
+  const solar = req.body?.solar;
+  const fields = ['requiredCapacityKW', 'panelBrand', 'panelQuantity', 'panelCapacity', 'panelTechnology', 'batteryInverter', 'directInverter', 'systemType', 'phase'] as const;
+  if (!solar || typeof solar !== 'object' || Array.isArray(solar) || Object.keys(solar).some(key => !fields.includes(key as typeof fields[number]))) fail(400, 'Invalid solar system fields');
+  const values: Record<string, string> = {};
+  for (const field of fields) { const value = solar[field] ?? ''; if (typeof value !== 'string' || value.trim().length > 120) fail(400, `Invalid ${field}`); values[field] = value.trim(); }
+  if (values.panelQuantity && !/^[1-9]\d{0,8}$/.test(values.panelQuantity)) fail(400, 'Panel quantity must be a positive whole number');
+  if (values.requiredCapacityKW && (!/^\d+(?:\.\d+)?$/.test(values.requiredCapacityKW) || Number(values.requiredCapacityKW) <= 0)) fail(400, 'System capacity must be positive');
+  if (values.panelCapacity && (!/^\d+(?:\.\d+)?$/.test(values.panelCapacity) || Number(values.panelCapacity) <= 0)) fail(400, 'Panel capacity must be positive');
+  for (const field of ['batteryInverter', 'directInverter']) if (values[field] && !['Yes', 'No'].includes(values[field])) fail(400, `Invalid ${field}`);
+  const customerVerified = req.body?.customerVerified, vendorVerified = req.body?.vendorVerified;
+  if (!['', 'YES', 'NO'].includes(customerVerified) || !['', 'YES', 'NO'].includes(vendorVerified)) fail(400, 'Choose yes or no for each verification');
+  if (typeof req.body?.conversationNotes !== 'string' || req.body.conversationNotes.trim().length > 1000) fail(400, 'Invalid conversation notes');
+  const before = item.dispatchReview ? { solar: item.dispatchReview.solar, customerVerified: item.dispatchReview.customerVerified, vendorVerified: item.dispatchReview.vendorVerified } : undefined;
+  item.set('dispatchReview', { solar: values, customerVerified, vendorVerified, conversationNotes: req.body.conversationNotes.trim(), updatedBy: new Types.ObjectId(user.id), updatedAt: new Date() });
+  item.history.push({ kind: 'REVIEW', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, at: new Date(), remark: 'Dispatch review updated', before, after: { solar: values, customerVerified, vendorVerified } });
+  await item.save(); res.json(caseResponse(item, user));
+};
+
 export const putApiCasesByidMaterials: RequestHandler = async (req, res) => {
   requireRole(actor(req), 'MD', 'PC', 'OH'); const item = await getCase(req);
   if (!['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(item.status)) fail(400, 'Materials cannot be edited at this stage');

@@ -48,6 +48,7 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
   delete (result as { documents?: unknown }).documents;
   delete (result as { pendingUploads?: unknown }).pendingUploads;
   delete (result as { notifications?: unknown }).notifications;
+  if (user.role === 'VDR' && result.dispatchReview) delete (result.dispatchReview as { conversationNotes?: string }).conversationNotes;
   // Bank and admin executives do not need installation photographs or DCR files.
   if (!['MD', 'PC', 'AH', 'OH', 'AOH', 'OE', 'VDR', 'DISCOM', 'BH', 'ABDH'].includes(user.role)) result.attachments.splice(0);
   for (const attachment of result.attachments) delete (attachment as { key?: string }).key;
@@ -72,11 +73,21 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
     for (const entry of result.history) if (entry.fromStatus === 'DISBURSEMENT_SUBMITTED' || entry.toStatus === 'DISBURSEMENT_SUBMITTED') { delete entry.before; delete entry.after; }
     if (!['AH', 'AE'].includes(user.role)) for (const entry of result.history) if (['SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(entry.toStatus ?? '')) { delete entry.before; delete entry.after; }
   } else {
-    const sanctioned = item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0);
-    const paid = verifiedPaise(item.disbursements);
-    const pending = item.pendingDisbursement?.amountPaise ?? (item.pendingDisbursement?.amount ? toPaise(item.pendingDisbursement.amount) : 0);
-    (result as typeof result & { financialSummary?: ReturnType<typeof loanSummary> }).financialSummary = loanSummary(sanctioned, paid, pending);
+    if (user.role !== 'VDR') {
+      const sanctioned = item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0);
+      const paid = verifiedPaise(item.disbursements);
+      const pending = item.pendingDisbursement?.amountPaise ?? (item.pendingDisbursement?.amount ? toPaise(item.pendingDisbursement.amount) : 0);
+      (result as typeof result & { financialSummary?: ReturnType<typeof loanSummary> }).financialSummary = loanSummary(sanctioned, paid, pending);
+    }
     if (user.role === 'VDR') {
+      delete (result as { loginDetails?: unknown }).loginDetails;
+      delete (result as { bankProgress?: unknown }).bankProgress;
+      delete (result as { financialSummary?: unknown }).financialSummary;
+      delete (result as { pendingDisbursement?: unknown }).pendingDisbursement;
+      delete (result as { disbursements?: unknown }).disbursements;
+      delete (result as { rejectedDisbursements?: unknown }).rejectedDisbursements;
+      const bankStages = ['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'DISBURSEMENT_SUBMITTED', 'DISBURSEMENT_REJECTED', 'DISBURSEMENT_DONE'];
+      result.history = result.history.filter(entry => entry.kind !== 'STATUS' || !bankStages.includes(entry.toStatus ?? '')) as typeof result.history;
       delete (result as { utrKeys?: unknown }).utrKeys;
       delete (result as { subsidy?: unknown }).subsidy;
       for (const entry of result.history) if (['SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(entry.toStatus ?? '')) { delete entry.before; delete entry.after; }
@@ -136,6 +147,15 @@ export function notifyTransition(item: Awaited<ReturnType<typeof getCase>>, stat
     if (status === 'NAME_DOCUMENT_PROVIDED' || status === 'CORRECTION_DOCUMENT_PROVIDED') for (const targetUser of [item.assignedCP, item.assignedBE]) if (targetUser) item.notifications.push({ targetUser, message, createdAt: new Date(), readBy: [] });
     return;
   }
+  if (status === 'DISBURSEMENT_DONE' && item.status === 'DISBURSEMENT_DONE') {
+    const message = 'Disbursement verified and marked done';
+    notifyCase(item, message, 'OH');
+    item.notifications.push({ targetRole: 'ACCOUNTANT', message, createdAt: new Date(), readBy: [] });
+    const recipients = new Set([item.assignedCP, item.assignedBE, item.selectedVendor ?? item.assignedVendor].filter((value): value is Types.ObjectId => !!value).map(value => value.toString()));
+    for (const recipient of recipients) item.notifications.push({ targetUser: new Types.ObjectId(recipient), message, createdAt: new Date(), readBy: [] });
+    if (item.notifications.length > 300) item.set('notifications', item.notifications.slice(-300));
+    return;
+  }
   const roleTargets: Partial<Record<ProcessStatus, ProcessRole>> = {
     BANK_LOAN_DONE_WITH_NAME_CORRECTION: 'DISCOM', NAME_CHANGE: 'DISCOM', NAME_CORRECTION: 'DISCOM', NAME_CHANGE_IN_PROCESS: 'DISCOM', NAME_CORRECTION_IN_PROCESS: 'DISCOM', NAME_MODIFICATION_DONE: 'DISCOM', NAME_CORRECTION_DONE: 'DISCOM', BANK_LOAN: 'BH', BANK_LOAN_DONE: 'BH', DOCUMENT_SUBMITTED_TO_BANK: 'BH', PHS_DONE: 'BH', LOAN_SANCTION_DONE: 'BH', DISBURSEMENT_SUBMITTED: 'BH', DISBURSEMENT_DONE: 'OH',
     MATERIAL_NOT_AVAILABLE: 'OH', MATERIAL_DISPATCHED: 'OH', INSTALLATION_HOLD: 'OH', INSTALLATION_IN_PROCESS: 'OH', INSTALLATION_DONE: 'OH', DCR_DONE: 'DISCOM',
@@ -175,7 +195,7 @@ export async function populateCustomers<T extends { customerSource?: string | nu
 
 export async function availableCaseActions(item: Awaited<ReturnType<typeof getCase>>, user: Actor) {
   const outstanding = (item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0)) > verifiedPaise(item.disbursements);
-  const actions = item.status === 'CUSTOMER_VERIFICATION_DONE' && (!item.assignedAE || !item.adminReview?.customerVerified) ? [] : availableTransitions(item.status as ProcessStatus, user.role, isAssigned(user.role, user.id, item), outstanding);
+  const actions = (item.status === 'CUSTOMER_VERIFICATION_DONE' && (!item.assignedAE || !item.adminReview?.customerVerified) ? [] : availableTransitions(item.status as ProcessStatus, user.role, isAssigned(user.role, user.id, item), outstanding)).filter(to => to !== 'SEND_TO_VENDOR' || (item.dispatchReview?.customerVerified === 'YES' && item.dispatchReview?.vendorVerified === 'YES'));
   return { caseId: item.id, status: item.status, version: item.__v ?? 0, availableTransitions: actions, currentDepartments: currentDepartments(item.status as ProcessStatus, outstanding), responsibleRoles: currentResponsibleRoles(item.status as ProcessStatus, outstanding) };
 }
 
