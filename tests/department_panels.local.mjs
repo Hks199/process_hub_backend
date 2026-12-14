@@ -14,6 +14,16 @@ try{
  async function login(name){const r=await req('/api/auth/login',null,{email:`${name}@test.example`,password:'password-test-123'});assert.equal(r.status,200);return r.data.token}
  const cp=await login('cp'),be=await login('be'),bh=await login('bh'),abdh=await login('abdh');
  for(const token of [cp,be,bh,abdh]){const b=await req('/api/cases/page?limit=25&panel=BANK',token),d=await req('/api/cases/page?limit=25&panel=DISCOM',token);assert.equal(b.status,200);assert.equal(d.status,200);assert.equal(b.data.total,1);assert.equal(b.data.items[0]._id,bank.id);assert.ok(d.data.items.some(x=>x._id===discom.id));assert.ok(!d.data.items.some(x=>x._id===bank.id));assert.ok(!b.data.visibleStages.includes('DCR_DONE'));assert.ok(d.data.visibleStages.includes('DCR_DONE'));if(token===cp||token===be)assert.equal(d.data.total,1)}
+ const other=await login('other');
+ assert.equal((await req(`/api/cases/${bank.id}/assign`,bh,{role:'CP',userId:users.other.id,reason:'Bank case reassignment'})).status,200);
+ assert.equal((await req(`/api/cases/${bank.id}`,cp)).status,404);
+ assert.ok((await req('/api/cases/page?panel=BANK',other)).data.items.some(x=>x._id===bank.id));
+ assert.equal((await req(`/api/cases/${bank.id}/assign`,abdh,{role:'CP',userId:users.cp.id,reason:'Return to partner'})).status,200);
+ const saved=await ProcessCaseModel.findById(bank.id);saved.documents.push({documentType:'DIGITAL_APPROVAL_LETTER_AND_QUOTATION',source:'S3',key:'approval.pdf',mimeType:'application/pdf',scanStatus:'NOT_SCANNED',updatedBy:users.bh.id});await saved.save();const approval=saved.documents[saved.documents.length-1];
+ assert.equal((await req(`/api/cases/${bank.id}/assign`,abdh,{role:'BE',userId:users.be.id})).status,400);
+ assert.equal((await req(`/api/cases/${bank.id}/review`,bh,{documentId:approval._id.toString(),decision:'VERIFIED'})).status,200);
+ assert.equal((await req(`/api/cases/${bank.id}/assign`,abdh,{role:'BE',userId:users.be.id})).status,200);
+ for(const token of [cp,be])assert.ok((await req('/api/cases/page?panel=BANK',token)).data.items.some(x=>x._id===bank.id));
  assert.equal((await req(`/api/cases/${discom.id}/transition`,cp,{status:'NET_METERING_IN_PROCESS'})).status,400);
  const unassigned=await ProcessCaseModel.create({customer:new Types.ObjectId(),status:'DCR_DONE'});
  assert.equal((await req(`/api/cases/${unassigned.id}/assign`,bh,{role:'BE',userId:users.be.id})).status,200);

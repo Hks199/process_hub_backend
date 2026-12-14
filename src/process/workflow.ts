@@ -1,7 +1,7 @@
 import type { ProcessRole } from './roles.js';
 
 export const STATUSES = [
-  'ADMIN_REVIEW', 'QUOTATION_SENT', 'CUSTOMER_VERIFICATION_DONE', 'LOGIN_DONE', 'BANK_LOAN_DONE_WITH_NAME_CORRECTION', 'CORRECTION_DOCUMENT_REQUIRED', 'CORRECTION_DOCUMENT_PROVIDED', 'NAME_CHANGE', 'NAME_DOCUMENT_SUBMITTED_TO_DISCOM', 'NAME_DOCUMENT_REQUIRED', 'NAME_DOCUMENT_PROVIDED', 'NAME_CHANGE_IN_PROCESS', 'NAME_CORRECTION', 'NAME_CORRECTION_IN_PROCESS', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK',
+  'ADMIN_REVIEW', 'QUOTATION_SENT', 'CUSTOMER_VERIFICATION_DONE', 'LOGIN_DONE', 'BANK_LOAN_DONE_WITH_NAME_CORRECTION', 'CORRECTION_DOCUMENT_REQUIRED', 'CORRECTION_DOCUMENT_PROVIDED', 'NAME_CHANGE', 'NAME_DOCUMENT_SUBMITTED_TO_DISCOM', 'NAME_DOCUMENT_REQUIRED', 'NAME_DOCUMENT_PROVIDED', 'NAME_CHANGE_IN_PROCESS', 'NAME_CORRECTION', 'NAME_CORRECTION_IN_PROCESS', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE',
   'DISBURSEMENT_SUBMITTED', 'DISBURSEMENT_REJECTED', 'DISBURSEMENT_DONE', 'SEND_TO_VENDOR',
   'MATERIAL_NOT_AVAILABLE', 'MATERIAL_DISPATCHED', 'INSTALLATION_HOLD',
   'INSTALLATION_IN_PROCESS', 'INSTALLATION_DONE', 'DCR_DONE',
@@ -31,8 +31,10 @@ const rules: Rule[] = [
   { from: ['LOGIN_DONE', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'BANK_LOAN'], to: 'BANK_LOAN_DONE', roles: ['AH', 'AE'] },
   { from: ['LOGIN_DONE'], to: 'NAME_CHANGE', roles: ['AH', 'AE'] },
   { from: ['LOGIN_DONE'], to: 'BANK_LOAN_DONE_WITH_NAME_CORRECTION', roles: ['AH', 'AE'] },
-  { from: ['BANK_LOAN_DONE'], to: 'DOCUMENT_SUBMITTED_TO_BANK', roles: ['BE'] },
-  { from: ['DOCUMENT_SUBMITTED_TO_BANK', 'DISBURSEMENT_REJECTED'], to: 'DISBURSEMENT_SUBMITTED', roles: ['BE'] },
+  { from: ['BANK_LOAN_DONE'], to: 'DOCUMENT_SUBMITTED_TO_BANK', roles: ['CP', 'BE'] },
+  { from: ['DOCUMENT_SUBMITTED_TO_BANK'], to: 'PHS_DONE', roles: ['CP', 'BE'] },
+  { from: ['PHS_DONE'], to: 'LOAN_SANCTION_DONE', roles: ['CP', 'BE'] },
+  { from: ['LOAN_SANCTION_DONE', 'DISBURSEMENT_REJECTED'], to: 'DISBURSEMENT_SUBMITTED', roles: ['CP', 'BE'] },
   { from: ['DISBURSEMENT_SUBMITTED'], to: 'DISBURSEMENT_DONE', roles: ['BH', 'DISCOM'] },
   { from: ['DISBURSEMENT_SUBMITTED'], to: 'DISBURSEMENT_REJECTED', roles: ['BH', 'DISCOM'] },
   { from: ['DISBURSEMENT_DONE'], to: 'SEND_TO_VENDOR', roles: ['OH'] },
@@ -90,6 +92,7 @@ export function validateTransition(input: TransitionInput): void {
   }
   if (((input.from === 'NAME_MODIFICATION_DONE' && input.to === 'NAME_CHANGE') || (input.from === 'NAME_CORRECTION_DONE' && input.to === 'NAME_CORRECTION')) && !input.remark?.trim()) throw new Error('A remark is required when returning a name request');
   if (['NAME_CHANGE_IN_PROCESS', 'NAME_DOCUMENT_REQUIRED', 'CORRECTION_DOCUMENT_REQUIRED'].includes(input.to) && !input.remark?.trim()) throw new Error('A remark is required for this name change stage');
+  if (['DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE'].includes(input.to) && !input.remark?.trim()) throw new Error('A remark is required for this bank stage');
   if (input.to === 'MATERIAL_NOT_AVAILABLE' && !input.remark?.trim()) throw new Error('A dispatch remark is required');
   if (input.to === 'INSTALLATION_HOLD' && !input.remark?.trim()) throw new Error('A hold reason is required');
   if (input.to === 'DISBURSEMENT_REJECTED' && !input.remark?.trim()) throw new Error('A rejection reason is required');

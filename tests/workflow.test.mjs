@@ -198,11 +198,20 @@ test('assigned CP or executive advances name change and can request documents', 
   assert.doesNotThrow(() => validateTransition({from:'NAME_MODIFICATION_DONE',to:'BANK_LOAN_DONE',role:'AH',assigned:false}));
 });
 
+test('assigned bank staff follow the survey and sanction stages with remarks', () => {
+ for (const role of ['CP','BE']) for(const [from,to] of [['BANK_LOAN_DONE','DOCUMENT_SUBMITTED_TO_BANK'],['DOCUMENT_SUBMITTED_TO_BANK','PHS_DONE'],['PHS_DONE','LOAN_SANCTION_DONE']]) {
+  assert.throws(()=>validateTransition({from,to,role,assigned:false,remark:'Done'}));
+  assert.throws(()=>validateTransition({from,to,role,assigned:true}));
+  assert.doesNotThrow(()=>validateTransition({from,to,role,assigned:true,remark:'Done'}));
+ }
+ assert.throws(()=>validateTransition({from:'DOCUMENT_SUBMITTED_TO_BANK',to:'DISBURSEMENT_SUBMITTED',role:'BE',assigned:true,utr:'U1',loanAmount:100,disbursementAmount:100}));
+});
+
 test('bank submission requires a UTR and valid amounts; BH verifies', () => {
-  const submission = { from: 'DOCUMENT_SUBMITTED_TO_BANK', to: 'DISBURSEMENT_SUBMITTED', role: 'BE', assigned: true };
+  const submission = { from: 'LOAN_SANCTION_DONE', to: 'DISBURSEMENT_SUBMITTED', role: 'BE', assigned: true };
   assert.throws(() => validateTransition({ ...submission, from: 'BANK_LOAN_DONE', utr: 'UTR-1', loanAmount: 100, disbursementAmount: 50 }));
   assert.throws(() => validateTransition({ from: 'BANK_LOAN_DONE', to: 'DOCUMENT_SUBMITTED_TO_BANK', role: 'BE', assigned: false }));
-  assert.doesNotThrow(() => validateTransition({ from: 'BANK_LOAN_DONE', to: 'DOCUMENT_SUBMITTED_TO_BANK', role: 'BE', assigned: true }));
+  assert.doesNotThrow(() => validateTransition({ from: 'BANK_LOAN_DONE', to: 'DOCUMENT_SUBMITTED_TO_BANK', role: 'BE', assigned: true, remark: 'Sent' }));
   assert.throws(() => validateTransition(submission));
   assert.throws(() => validateTransition({ ...submission, utr: 'UTR-1', loanAmount: 100, disbursementAmount: 101 }));
   assert.doesNotThrow(() => validateTransition({ ...submission, utr: 'UTR-1', loanAmount: 100, disbursementAmount: 50 }));
@@ -248,7 +257,7 @@ test('historical subsidy cases cannot enter the removed workflow', () => {
   const submission = { from: 'SUBSIDY_DONE', to: 'DISBURSEMENT_SUBMITTED', role: 'BE', assigned: true, utr: 'UTR-2', loanAmount: 100, disbursementAmount: 50 };
   assert.throws(() => validateTransition({ ...submission, from: 'BANK_LOAN_DONE', utr: 'UTR-1', loanAmount: 100, disbursementAmount: 50 }));
   assert.throws(() => validateTransition({ from: 'BANK_LOAN_DONE', to: 'DOCUMENT_SUBMITTED_TO_BANK', role: 'BE', assigned: false }));
-  assert.doesNotThrow(() => validateTransition({ from: 'BANK_LOAN_DONE', to: 'DOCUMENT_SUBMITTED_TO_BANK', role: 'BE', assigned: true }));
+  assert.doesNotThrow(() => validateTransition({ from: 'BANK_LOAN_DONE', to: 'DOCUMENT_SUBMITTED_TO_BANK', role: 'BE', assigned: true, remark: 'Sent' }));
   assert.throws(() => validateTransition(submission));
   assert.throws(() => validateTransition({ ...submission, hasOutstandingLoan: true }));
 });
