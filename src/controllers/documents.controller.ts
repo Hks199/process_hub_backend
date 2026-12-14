@@ -15,24 +15,26 @@ import { DOCUMENT_TYPES,googleDriveLink } from '../services/workbook.js';
 import { Actor,actor,bucket,fail,getCase,id,requireRole,s3,text } from './api.shared.js';
 
 export const getApiCasesByidDocuments: RequestHandler = async (req, res) => {
-  requireRole(actor(req), 'MD', 'PC', 'AH', 'AE', 'BH', 'BE', 'DISCOM');
+  requireRole(actor(req), 'MD', 'PC', 'AH', 'AE', 'BH', 'BE', 'DISCOM', 'CP');
   const item = await getCase(req);
-  const management = item.customerSource === 'MANAGEMENT' ? await CustomerDocumentModel.find({ customer: item.customer }).select('documentType fileName mimeType verificationStatus uploadedAt').lean() : [];
+  const management = actor(req).role !== 'CP' && item.customerSource === 'MANAGEMENT' ? await CustomerDocumentModel.find({ customer: item.customer }).select('documentType fileName mimeType verificationStatus uploadedAt').lean() : [];
   const decisions = new Map((item.adminReview?.documentReviews ?? []).map(review => [review.document.toString(), review.decision]));
-  res.json([...management.map(d => ({ ...d, verificationStatus: decisions.get(d._id.toString()) ?? 'PENDING' })), ...item.documents.filter(d => !['PPA_AGREEMENT', 'CSPDCL_APPLICATION'].includes(d.documentType) || ['MD', 'PC', 'AH', 'DISCOM', 'BH', 'ABDH'].includes(actor(req).role)).map(d => ({ _id: d._id, documentType: d.documentType, fileName: d.fileName, mimeType: d.mimeType, verificationStatus: d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' ? (item.bankApprovalReview?.document?.toString() === d._id.toString() ? item.bankApprovalReview?.decision ?? 'PENDING' : 'PENDING') : decisions.get(d._id.toString()) ?? 'PENDING', uploadedAt: d.updatedAt, source: d.source }))]);
+  res.json([...management.map(d => ({ ...d, verificationStatus: decisions.get(d._id.toString()) ?? 'PENDING' })), ...item.documents.filter(d => actor(req).role !== 'CP' || ['NAME_CHANGE_PROOF', 'NAME_REQUESTED_DOCUMENT'].includes(d.documentType)).filter(d => !['PPA_AGREEMENT', 'CSPDCL_APPLICATION'].includes(d.documentType) || ['MD', 'PC', 'AH', 'DISCOM', 'BH', 'ABDH'].includes(actor(req).role)).map(d => ({ _id: d._id, documentType: d.documentType, fileName: d.fileName, mimeType: d.mimeType, verificationStatus: d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' ? (item.bankApprovalReview?.document?.toString() === d._id.toString() ? item.bankApprovalReview?.decision ?? 'PENDING' : 'PENDING') : decisions.get(d._id.toString()) ?? 'PENDING', uploadedAt: d.updatedAt, source: d.source }))]);
 };
 
 export const getApiCasesByidDocumentsBydocumentId: RequestHandler = async (req, res) => {
-  requireRole(actor(req), 'MD', 'PC', 'AH', 'AE', 'BH', 'BE', 'DISCOM');
+  requireRole(actor(req), 'MD', 'PC', 'AH', 'AE', 'BH', 'BE', 'DISCOM', 'CP');
   const item = await getCase(req);
   const documentId = id(req.params.documentId);
   const own = item.documents.find(d => d._id.toString() === documentId);
   if (own) {
+    if (actor(req).role === 'CP' && !['NAME_CHANGE_PROOF', 'NAME_REQUESTED_DOCUMENT'].includes(own.documentType)) fail(404, 'Document not found');
     if (['PPA_AGREEMENT', 'CSPDCL_APPLICATION'].includes(own.documentType)) requireRole(actor(req), 'MD', 'PC', 'AH', 'DISCOM');
     if (own.source === 'LINK') return res.json({ url: googleDriveLink(own.url) });
     if (!bucket || !own.key) return fail(503, 'File storage is not configured');
     return res.json({ url: await getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: own.key }), { expiresIn: 300 }) });
   }
+  if (actor(req).role === 'CP') fail(404, 'Document not found');
   const document = item.customerSource === 'MANAGEMENT' ? await CustomerDocumentModel.findOne({ _id: documentId, customer: item.customer }).select('s3Key') : null;
   const documentBucket = process.env.CUSTOMER_DOCUMENT_S3_BUCKET;
   if (!document) fail(404, 'Document not found');
@@ -118,23 +120,26 @@ export const putApiCasesByidDocumentsBytypeContent: RequestHandler = async (req,
 };
 
 export const getApiCasesByidUploadsPending: RequestHandler = async (req, res) => {
-  const user = actor(req); requireRole(user, 'OE', 'OH', 'VDR', 'MD', 'PC');
+  const user = actor(req); requireRole(user, 'OE', 'OH', 'VDR', 'MD', 'PC', 'AH', 'AE', 'CP', 'BE', 'BH');
   const item = await getCase(req);
-  res.json(item.pendingUploads.filter(upload => upload.uploadedBy.toString() === user.id && !!upload.uploadedAt && !!upload.sha256 && (user.role === 'MD' || user.role === 'PC' || ['OE', 'OH', 'AOH'].includes(user.role) && upload.kind === 'INSTALLATION_PHOTO' || user.role === 'VDR' && ['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].includes(upload.kind))).map(upload => ({ uploadId: upload._id, key: upload.key, kind: upload.kind, category: upload.category, contentType: upload.contentType, uploadedAt: upload.uploadedAt })));
+  res.json(item.pendingUploads.filter(upload => upload.uploadedBy.toString() === user.id && !!upload.uploadedAt && !!upload.sha256 && (user.role === 'MD' || user.role === 'PC' || ['OE', 'OH', 'AOH'].includes(user.role) && upload.kind === 'INSTALLATION_PHOTO' || user.role === 'VDR' && ['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].includes(upload.kind) || ['AH', 'AE'].includes(user.role) && upload.kind === 'LOGIN_CERTIFICATE' || ['CP', 'BE'].includes(user.role) && upload.kind === 'NAME_CHANGE_PROOF' || ['BH', 'ABDH', 'DISCOM'].includes(user.role) && upload.kind === 'NAME_REQUESTED_DOCUMENT')).map(upload => ({ uploadId: upload._id, key: upload.key, kind: upload.kind, category: upload.category, contentType: upload.contentType, uploadedAt: upload.uploadedAt })));
 };
 
 export const postApiCasesByidUploads: RequestHandler = async (req, res) => {
   const user = actor(req), item = await getCase(req), kind = text(req.body?.kind, 40), contentType = text(req.body?.contentType, 100);
   if (!bucket || !process.env.AWS_REGION) fail(503, 'File storage is not configured');
-  if (!['image/jpeg', 'image/png', 'image/webp', ...(['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].includes(kind) ? ['application/pdf'] : [])].includes(contentType)) fail(400, 'Unsupported file type');
+  if (!['image/jpeg', 'image/png', 'image/webp', ...(['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT', 'LOGIN_CERTIFICATE', 'NAME_CHANGE_PROOF', 'NAME_REQUESTED_DOCUMENT'].includes(kind) ? ['application/pdf'] : [])].includes(contentType)) fail(400, 'Unsupported file type');
   if (kind === 'INSTALLATION_PHOTO') { requireRole(user, 'OE', 'OH', 'MD', 'PC'); if (!['MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS'].includes(item.status)) fail(400, 'Upload is unavailable at this stage'); }
   else if (['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].includes(kind)) { requireRole(user, 'VDR', 'MD', 'PC'); if (item.status !== 'INSTALLATION_DONE') fail(400, 'Upload is unavailable at this stage'); }
+  else if (kind === 'LOGIN_CERTIFICATE') { requireRole(user, 'AH', 'AE', 'MD', 'PC'); if (item.status !== 'CUSTOMER_VERIFICATION_DONE') fail(400, 'Upload is unavailable at this stage'); }
+  else if (kind === 'NAME_CHANGE_PROOF') { requireRole(user, 'CP', 'BE', 'MD', 'PC'); if (item.status !== 'NAME_CHANGE_IN_PROCESS') fail(400, 'Upload is unavailable at this stage'); }
+  else if (kind === 'NAME_REQUESTED_DOCUMENT') { requireRole(user, 'BH', 'MD', 'PC'); if (!['NAME_DOCUMENT_REQUIRED', 'CORRECTION_DOCUMENT_REQUIRED'].includes(item.status)) fail(400, 'Upload is unavailable at this stage'); }
   else fail(400, 'Invalid document type');
   const category = kind === 'INSTALLATION_PHOTO' ? text(req.body?.category, 30) || 'OTHER' : undefined;
   if (category && !installationCategories.includes(category as typeof installationCategories[number])) fail(400, 'Invalid installation photo category');
   if (item.pendingUploads.length >= 200) fail(400, 'Too many pending uploads');
   const key = `process-hub/${item.id}/${randomUUID()}`;
-  item.pendingUploads.push({ key, kind: kind as 'INSTALLATION_PHOTO' | 'DCR_CERTIFICATE' | 'VENDOR_INVOICE' | 'METER_PAYMENT_RECEIPT', ...(category ? { category: category as typeof installationCategories[number] } : {}), contentType, uploadedBy: new Types.ObjectId(user.id), createdAt: new Date() });
+  item.pendingUploads.push({ key, kind: kind as 'INSTALLATION_PHOTO' | 'DCR_CERTIFICATE' | 'VENDOR_INVOICE' | 'METER_PAYMENT_RECEIPT' | 'LOGIN_CERTIFICATE' | 'NAME_CHANGE_PROOF' | 'NAME_REQUESTED_DOCUMENT', ...(category ? { category: category as typeof installationCategories[number] } : {}), contentType, uploadedBy: new Types.ObjectId(user.id), createdAt: new Date() });
   await item.save();
   const pending = item.pendingUploads.find(p => p.key === key)!;
   res.json({ key, uploadId: pending._id.toString(), contentType });
@@ -166,7 +171,7 @@ export const putApiCasesByidUploadsByuploadIdContent: RequestHandler = async (re
     if (pending.sha256 === sha256 && pending.size === req.body.length) return res.status(204).end();
     fail(409, 'Upload is already complete with different content');
   }
-  if (pending.kind === 'INSTALLATION_PHOTO' && !['MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS'].includes(item.status) || ['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].includes(pending.kind) && item.status !== 'INSTALLATION_DONE') fail(400, 'Upload is unavailable at this stage');
+  if (pending.kind === 'INSTALLATION_PHOTO' && !['MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS'].includes(item.status) || ['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].includes(pending.kind) && item.status !== 'INSTALLATION_DONE' || pending.kind === 'LOGIN_CERTIFICATE' && item.status !== 'CUSTOMER_VERIFICATION_DONE' || pending.kind === 'NAME_CHANGE_PROOF' && item.status !== 'NAME_CHANGE_IN_PROCESS' || pending.kind === 'NAME_REQUESTED_DOCUMENT' && !['NAME_DOCUMENT_REQUIRED', 'CORRECTION_DOCUMENT_REQUIRED'].includes(item.status)) fail(400, 'Upload is unavailable at this stage');
   try {
     await s3.send(new PutObjectCommand({ Bucket: bucket, Key: pending.key, Body: req.body, ContentType: pending.contentType, Metadata: { sha256 }, IfNoneMatch: '*' }));
   } catch (error) {

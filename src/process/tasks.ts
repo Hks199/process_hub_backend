@@ -3,7 +3,7 @@ import type { ProcessStatus } from './workflow.js';
 
 /** Current responsibility only; historical tasks remain in case history. */
 const owners: Record<ProcessStatus, ProcessRole[]> = {
-  ADMIN_REVIEW: ['AH'], QUOTATION_SENT: ['AH'], CUSTOMER_VERIFICATION_DONE: ['AH', 'AE'], LOGIN_DONE: ['AH', 'AE'], NAME_CHANGE: ['DISCOM'], NAME_CORRECTION: ['DISCOM'], NAME_CHANGE_IN_PROCESS: ['BE'], NAME_CORRECTION_IN_PROCESS: ['BE'], NAME_MODIFICATION_DONE: ['AH', 'AE'], NAME_CORRECTION_DONE: ['AH', 'AE'],
+  ADMIN_REVIEW: ['AH'], QUOTATION_SENT: ['AH'], CUSTOMER_VERIFICATION_DONE: ['AH', 'AE'], LOGIN_DONE: ['AH', 'AE'], BANK_LOAN_DONE_WITH_NAME_CORRECTION: ['DISCOM', 'CP', 'BE'], CORRECTION_DOCUMENT_REQUIRED: ['DISCOM'], CORRECTION_DOCUMENT_PROVIDED: ['CP', 'BE'], NAME_CHANGE: ['DISCOM', 'CP', 'BE'], NAME_DOCUMENT_SUBMITTED_TO_DISCOM: ['CP', 'BE'], NAME_DOCUMENT_REQUIRED: ['DISCOM'], NAME_DOCUMENT_PROVIDED: ['CP', 'BE'], NAME_CORRECTION: ['DISCOM'], NAME_CHANGE_IN_PROCESS: ['CP', 'BE'], NAME_CORRECTION_IN_PROCESS: ['CP', 'BE'], NAME_MODIFICATION_DONE: ['AH', 'AE'], NAME_CORRECTION_DONE: ['AH', 'AE'],
   BANK_LOAN: ['AH', 'AE', 'BH', 'BE'], BANK_LOAN_DONE: ['BH', 'BE'], DOCUMENT_SUBMITTED_TO_BANK: ['BH', 'BE'], DISBURSEMENT_SUBMITTED: ['BH'], DISBURSEMENT_REJECTED: ['BE'], DISBURSEMENT_DONE: ['OH'],
   SEND_TO_VENDOR: ['VDR'], MATERIAL_NOT_AVAILABLE: ['VDR'], MATERIAL_DISPATCHED: ['OH', 'OE'], INSTALLATION_HOLD: ['OH', 'OE'],
   INSTALLATION_IN_PROCESS: ['OH', 'OE'], INSTALLATION_DONE: ['VDR'], DCR_DONE: ['DISCOM'], NET_METERING_IN_PROCESS: ['DISCOM'],
@@ -17,6 +17,7 @@ export function currentResponsibleRoles(status: ProcessStatus, outstanding: bool
 }
 
 export function currentDepartments(status: ProcessStatus, outstanding: boolean): string[] {
+  if (['BANK_LOAN_DONE_WITH_NAME_CORRECTION', 'CORRECTION_DOCUMENT_REQUIRED', 'CORRECTION_DOCUMENT_PROVIDED', 'NAME_CORRECTION', 'NAME_CORRECTION_IN_PROCESS', 'NAME_CHANGE', 'NAME_DOCUMENT_SUBMITTED_TO_DISCOM', 'NAME_DOCUMENT_REQUIRED', 'NAME_DOCUMENT_PROVIDED', 'NAME_CHANGE_IN_PROCESS'].includes(status)) return ['DISCOM'];
   const departments: Partial<Record<ProcessRole, string>> = { AH: 'ADMIN', AE: 'ADMIN', BH: 'BANK', BE: 'BANK', OH: 'OPERATIONS', OE: 'OPERATIONS', VDR: 'VENDOR', DISCOM: 'DISCOM' };
   const ownersForStage: ProcessRole[] = status === 'SUBSIDY_DONE' && outstanding ? ['BH', 'BE'] : owners[status] ?? [];
   return [...new Set(ownersForStage.map(role => departments[role]).filter((value): value is string => !!value))];

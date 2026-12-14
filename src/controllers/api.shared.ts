@@ -53,24 +53,24 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
   for (const attachment of result.attachments) delete (attachment as { key?: string }).key;
   const canViewBank = ['MD', 'PC', 'AH', 'BH', 'ABDH', 'DISCOM', 'BE', 'ACCOUNTANT'].includes(user.role);
   const canViewAdmin = ['MD', 'PC', 'AH', 'AE'].includes(user.role);
-  if (!canViewBank && user.role !== 'VDR') delete (result as { bankProgress?: unknown }).bankProgress;
+  if ((!canViewBank || user.role === 'AH') && user.role !== 'VDR') delete (result as { bankProgress?: unknown }).bankProgress;
   result.followUps = result.followUps.filter(followUp => followUp.kind === 'BANK' ? canViewBank : canViewAdmin) as typeof result.followUps;
-  result.history = result.history.filter(entry => entry.kind !== 'BANK_PROGRESS' || canViewBank).filter(entry => entry.kind !== 'FOLLOW_UP' || ((entry.after as { kind?: string } | undefined)?.kind === 'BANK' ? canViewBank : canViewAdmin)) as typeof result.history;
+  result.history = result.history.filter(entry => entry.kind !== 'BANK_PROGRESS' || (canViewBank && user.role !== 'AH')).filter(entry => entry.kind !== 'FOLLOW_UP' || ((entry.after as { kind?: string } | undefined)?.kind === 'BANK' ? canViewBank : canViewAdmin)) as typeof result.history;
   for (const entry of result.history) {
     delete (entry as { idempotencyKeyHash?: string }).idempotencyKeyHash;
     delete (entry as { commandHash?: string }).commandHash;
   }
   if (!['MD', 'PC', 'AH', 'AE'].includes(user.role)) delete (result as { adminReview?: unknown }).adminReview;
-  if (!['MD', 'PC', 'AH', 'BH', 'ABDH', 'DISCOM', 'BE', 'VDR', 'ACCOUNTANT'].includes(user.role)) {
+  if (!['MD', 'PC', 'BH', 'ABDH', 'DISCOM', 'BE', 'VDR', 'ACCOUNTANT'].includes(user.role)) {
     delete (result as { loanAmount?: unknown }).loanAmount;
     delete (result as { loanAmountPaise?: unknown }).loanAmountPaise;
     delete (result as { utrKeys?: unknown }).utrKeys;
     delete (result as { pendingDisbursement?: unknown }).pendingDisbursement;
     delete (result as { disbursements?: unknown }).disbursements;
     delete (result as { rejectedDisbursements?: unknown }).rejectedDisbursements;
-    if (user.role !== 'AE') delete (result as { subsidy?: unknown }).subsidy;
+    if (!['AH', 'AE'].includes(user.role)) delete (result as { subsidy?: unknown }).subsidy;
     for (const entry of result.history) if (entry.fromStatus === 'DISBURSEMENT_SUBMITTED') { delete entry.before; delete entry.after; }
-    if (user.role !== 'AE') for (const entry of result.history) if (['SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(entry.toStatus ?? '')) { delete entry.before; delete entry.after; }
+    if (!['AH', 'AE'].includes(user.role)) for (const entry of result.history) if (['SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(entry.toStatus ?? '')) { delete entry.before; delete entry.after; }
   } else {
     const sanctioned = item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0);
     const paid = verifiedPaise(item.disbursements);
@@ -126,10 +126,18 @@ export function notifyTransition(item: Awaited<ReturnType<typeof getCase>>, stat
     const kind = status === 'NAME_CHANGE' ? 'Name change' : 'Name correction';
     const message = `${kind} returned for rework: ${remark ?? ''}`.slice(0, 160);
     notifyCase(item, message, 'DISCOM', item.assignedBE ?? undefined);
+    if (item.assignedCP) item.notifications.push({ targetUser: item.assignedCP, message, createdAt: new Date(), readBy: [] });
+    return;
+  }
+  if (['NAME_DOCUMENT_REQUIRED', 'NAME_DOCUMENT_PROVIDED', 'CORRECTION_DOCUMENT_REQUIRED', 'CORRECTION_DOCUMENT_PROVIDED'].includes(status)) {
+    const correction = status.startsWith('CORRECTION_'); const required = status.endsWith('_REQUIRED');
+    const message = required ? `${correction ? 'Name correction' : 'Name change'}: document required: ${remark ?? ''}`.slice(0, 160) : `${correction ? 'Name correction' : 'Name change'}: requested document provided`;
+    notifyCase(item, message, 'DISCOM');
+    if (status === 'NAME_DOCUMENT_PROVIDED' || status === 'CORRECTION_DOCUMENT_PROVIDED') for (const targetUser of [item.assignedCP, item.assignedBE]) if (targetUser) item.notifications.push({ targetUser, message, createdAt: new Date(), readBy: [] });
     return;
   }
   const roleTargets: Partial<Record<ProcessStatus, ProcessRole>> = {
-    NAME_CHANGE: 'DISCOM', NAME_CORRECTION: 'DISCOM', NAME_CHANGE_IN_PROCESS: 'DISCOM', NAME_CORRECTION_IN_PROCESS: 'DISCOM', NAME_MODIFICATION_DONE: 'DISCOM', NAME_CORRECTION_DONE: 'DISCOM', BANK_LOAN: 'BH', BANK_LOAN_DONE: 'BH', DOCUMENT_SUBMITTED_TO_BANK: 'BH', DISBURSEMENT_SUBMITTED: 'BH', DISBURSEMENT_DONE: 'OH',
+    BANK_LOAN_DONE_WITH_NAME_CORRECTION: 'DISCOM', NAME_CHANGE: 'DISCOM', NAME_CORRECTION: 'DISCOM', NAME_CHANGE_IN_PROCESS: 'DISCOM', NAME_CORRECTION_IN_PROCESS: 'DISCOM', NAME_MODIFICATION_DONE: 'DISCOM', NAME_CORRECTION_DONE: 'DISCOM', BANK_LOAN: 'BH', BANK_LOAN_DONE: 'BH', DOCUMENT_SUBMITTED_TO_BANK: 'BH', DISBURSEMENT_SUBMITTED: 'BH', DISBURSEMENT_DONE: 'OH',
     MATERIAL_NOT_AVAILABLE: 'OH', MATERIAL_DISPATCHED: 'OH', INSTALLATION_HOLD: 'OH', INSTALLATION_IN_PROCESS: 'OH', INSTALLATION_DONE: 'OH', DCR_DONE: 'DISCOM',
     GENERATION_METER_SENT_TO_OH: 'OH', GENERATION_METER_INSTALLED: 'DISCOM', GENERATION_METER_ON: 'AH', SUBSIDY_DONE: 'BH'
   };
@@ -166,7 +174,7 @@ export async function populateCustomers<T extends { customerSource?: string | nu
 
 export async function availableCaseActions(item: Awaited<ReturnType<typeof getCase>>, user: Actor) {
   const outstanding = (item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0)) > verifiedPaise(item.disbursements);
-  const actions = availableTransitions(item.status as ProcessStatus, user.role, isAssigned(user.role, user.id, item), outstanding);
+  const actions = item.status === 'CUSTOMER_VERIFICATION_DONE' && (!item.assignedAE || !item.adminReview?.customerVerified) ? [] : availableTransitions(item.status as ProcessStatus, user.role, isAssigned(user.role, user.id, item), outstanding);
   return { caseId: item.id, status: item.status, version: item.__v ?? 0, availableTransitions: actions, currentDepartments: currentDepartments(item.status as ProcessStatus, outstanding), responsibleRoles: currentResponsibleRoles(item.status as ProcessStatus, outstanding) };
 }
 

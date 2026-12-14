@@ -12,7 +12,7 @@ import { actor,bucket,fail,id,requireRole,s3,text } from './api.shared.js';
 
 export const getApiUsers: RequestHandler = async (req, res) => {
   requireRole(actor(req), 'MD', 'PC', 'AH', 'BH', 'OH');
-  const roles: ProcessRole[] = actor(req).role === 'AH' ? ['AE', 'CP', 'RM'] : ['BH', 'ABDH', 'DISCOM'].includes(actor(req).role) ? ['BE', 'ABDH'] : ['OH', 'AOH'].includes(actor(req).role) ? ['OE', 'VDR', 'AOH'] : [...PROCESS_ROLES];
+  const roles: ProcessRole[] = actor(req).role === 'AH' ? ['AE', 'CP', 'RM'] : ['BH', 'ABDH', 'DISCOM'].includes(actor(req).role) ? ['BE', 'ABDH', 'CP'] : ['OH', 'AOH'].includes(actor(req).role) ? ['OE', 'VDR', 'AOH'] : [...PROCESS_ROLES];
   const fields = actor(req).role === 'MD' ? 'name email role isActive isRoot mobile employeeId' : 'name email role isActive isRoot';
   const people = await ProcessUserModel.find({ role: { $in: roles }, ...(actor(req).role === 'MD' ? {} : { isActive: true }) }).select(fields).sort({ name: 1 }).lean();
   res.json(people.map(person => ({ ...person, role: canonicalRole(person.role) })));

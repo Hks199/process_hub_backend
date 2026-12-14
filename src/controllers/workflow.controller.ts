@@ -69,13 +69,34 @@ export const transitionCase: RequestHandler = async (req, res) => {
   if (to === 'QUOTATION_SENT' && !item.documents.some(d => d.documentType === 'CUSTOMER_QUOTATION' && d.source === 'S3' && d.key)) fail(400, 'Generate a customer quotation before marking it sent');
   if (item.status === 'CUSTOMER_VERIFICATION_DONE' && ['LOGIN_DONE', 'NAME_CHANGE', 'NAME_CORRECTION'].includes(to) && (!item.adminReview?.customerVerified || !item.assignedAE)) fail(400, 'Verify customer details and assign an admin executive before continuing');
   if (to === 'CUSTOMER_VERIFICATION_DONE') item.set('adminReview.customerVerified', true);
+  let loginReference = '';
+  let electricityArrearsPaise: number | undefined;
+  if (to === 'LOGIN_DONE') {
+    try { electricityArrearsPaise = toPaise(req.body?.electricityArrears); } catch { return fail(400, 'Enter electricity bill arrears as a non-negative amount with up to two decimal places'); }
+    const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).select('state').lean() : await CustomerModel.findById(item.customer).select('state').lean();
+    if (!customer) fail(400, 'Customer details are unavailable');
+    const odisha = ['odisha', 'orissa'].includes((customer.state || '').trim().toLowerCase().replace(/[^a-z]/g, ''));
+    if (odisha && (typeof req.body?.loginReference !== 'string' || !req.body.loginReference.trim() || req.body.loginReference.trim().length > 120)) fail(400, 'Enter an Odisha reference number of up to 120 characters');
+    loginReference = odisha ? req.body.loginReference.trim() : '';
+    const certificates = item.pendingUploads.filter(p => keys.includes(p.key) && p.kind === 'LOGIN_CERTIFICATE' && p.uploadedBy.toString() === user.id && p.uploadedAt && p.sha256 && p.size);
+    if (odisha && certificates.length !== 1) fail(400, 'Upload one login certificate for this Odisha customer');
+    if (!odisha && keys.length) fail(400, 'A login certificate is only required for Odisha customers');
+    if (odisha && keys.length !== 1) fail(400, 'Select exactly one login certificate');
+    item.set('loginDetails', { referenceNumber: loginReference, electricityArrearsPaise, recordedBy: new Types.ObjectId(user.id), recordedAt: new Date() });
+  }
   if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && !bankApprovalVerified(item)) fail(400, 'BDH must verify the current Digital Approval Letter And Quotation before bank submission');
   if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && !item.assignedBE) fail(400, 'Assign a BANK and DISCOM Executive before submitting documents to the bank');
   if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && (!item.bankProgress?.status || ['NOT_STARTED', 'DOCUMENT_PREPARATION'].includes(item.bankProgress.status))) item.set('bankProgress.status', 'DOCUMENT_SENT_TO_BANK');
   let selectedBankVendor: { _id: Types.ObjectId; name: string } | null = null;
   if (to === 'BANK_LOAN_DONE') {
+    if (typeof req.body?.bankName !== 'string' || !req.body.bankName.trim() || req.body.bankName.trim().length > 120) fail(400, 'Enter the bank name (up to 120 characters)');
+    if (typeof req.body?.bankIfscCode !== 'string' || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(req.body.bankIfscCode.trim().toUpperCase())) fail(400, 'Enter a valid 11-character bank IFSC code');
+    item.set('bankProgress.bankName', req.body.bankName.trim());
+    item.set('bankProgress.ifscCode', req.body.bankIfscCode.trim().toUpperCase());
     const document = item.documents.find(d => d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && ['CLEAN', 'NOT_SCANNED'].includes(d.scanStatus ?? '') && d.key);
     if (!document) fail(400, 'Upload the Digital Approval Letter And Quoatation PDF before marking Bank Loan Online Done');
+  }
+  if (['BANK_LOAN_DONE', 'BANK_LOAN_DONE_WITH_NAME_CORRECTION'].includes(to)) {
     if (!Types.ObjectId.isValid(req.body?.vendorId)) fail(400, 'Choose an active vendor');
     selectedBankVendor = await ProcessUserModel.findOne({ _id: req.body.vendorId, role: 'VDR', isActive: true }).select('name').lean();
     if (!selectedBankVendor) fail(400, 'Choose an active vendor');
@@ -161,12 +182,14 @@ export const transitionCase: RequestHandler = async (req, res) => {
     const uploadedKinds = new Set(item.pendingUploads.filter(p => keys.includes(p.key) && p.uploadedBy.toString() === user.id && p.uploadedAt && p.sha256 && p.size).map(p => p.kind));
     if (!uploadedKinds.has('DCR_CERTIFICATE') || !uploadedKinds.has('VENDOR_INVOICE')) fail(400, 'Upload both the DCR certificate and vendor invoice before completing DCR');
   }
+  if (['NAME_MODIFICATION_DONE', 'NAME_DOCUMENT_PROVIDED', 'CORRECTION_DOCUMENT_PROVIDED'].includes(to) && keys.length !== 1) fail(400, 'Upload exactly one required document before updating the stage');
   for (const key of keys) {
     const pending = item.pendingUploads.find(p => p.key === key && p.uploadedBy.toString() === user.id);
-    const expected = to === 'INSTALLATION_DONE' ? ['INSTALLATION_PHOTO'] : to === 'DCR_DONE' ? ['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'] : [];
+    const expected = to === 'INSTALLATION_DONE' ? ['INSTALLATION_PHOTO'] : to === 'DCR_DONE' ? ['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'] : to === 'LOGIN_DONE' ? ['LOGIN_CERTIFICATE'] : to === 'NAME_MODIFICATION_DONE' ? ['NAME_CHANGE_PROOF'] : ['NAME_DOCUMENT_PROVIDED', 'CORRECTION_DOCUMENT_PROVIDED'].includes(to) ? ['NAME_REQUESTED_DOCUMENT'] : [];
     if (!pending || !expected.includes(pending.kind) || !pending.uploadedAt || !pending.sha256 || !pending.size || !bucket) fail(400, 'Upload every attachment before completing the stage');
     const head = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
     if (!head.ContentLength || head.ContentLength > 10 * 1024 * 1024 || head.ContentLength !== pending.size || head.ContentType !== pending.contentType || head.Metadata?.sha256 !== pending.sha256) fail(400, 'Uploaded file does not match the validated attachment');
+    if (['LOGIN_CERTIFICATE', 'NAME_CHANGE_PROOF', 'NAME_REQUESTED_DOCUMENT'].includes(pending.kind)) { item.documents.push({ documentType: pending.kind, source: 'S3', key, fileName: `${pending.kind === 'LOGIN_CERTIFICATE' ? 'Login certificate' : pending.kind === 'NAME_CHANGE_PROOF' ? 'Name change proof' : 'Requested document'}.${pending.contentType === 'application/pdf' ? 'pdf' : pending.contentType === 'image/png' ? 'png' : pending.contentType === 'image/webp' ? 'webp' : 'jpg'}`, mimeType: pending.contentType, scanStatus: pending.scanStatus === 'CLEAN' ? 'CLEAN' : 'NOT_SCANNED', updatedBy: new Types.ObjectId(user.id), updatedAt: new Date() }); continue; }
     item.attachments.push({ key, kind: pending.kind, ...(pending.category ? { category: pending.category } : {}), scanStatus: pending.scanStatus === 'CLEAN' ? 'CLEAN' : 'NOT_SCANNED', uploadedAt: pending.uploadedAt, uploadedBy: new Types.ObjectId(user.id) });
   }
   item.set('pendingUploads', item.pendingUploads.filter(p => !keys.includes(p.key)));
@@ -174,7 +197,7 @@ export const transitionCase: RequestHandler = async (req, res) => {
   // A subsequent disbursement after subsidy must not restart installation.
   const finalStatus = to === 'DISBURSEMENT_DONE' && item.history.some(h => h.toStatus === 'SUBSIDY_DONE') ? 'SUBSIDY_DONE' : to;
   item.status = finalStatus;
-  item.history.push({ kind: 'STATUS', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, requestId: res.locals.requestId, ...(keyHash && commandHash ? { idempotencyKeyHash: keyHash, commandHash } : {}), at: new Date(), fromStatus: from, toStatus: finalStatus, remark: text(req.body?.remark, 1000), after: rejected ?? dispatchUpdate ?? vendorHandoff ?? (selectedBankVendor ? { selectedVendor: selectedBankVendor.name } : undefined) ?? (Object.keys(subsidyDetails).length ? { subsidyDetails } : Object.keys(stageDetails).length ? { stageDetails } : to === 'DISBURSEMENT_DONE' ? { verification: 'DISBURSEMENT_DONE' } : undefined) });
+  item.history.push({ kind: 'STATUS', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, requestId: res.locals.requestId, ...(keyHash && commandHash ? { idempotencyKeyHash: keyHash, commandHash } : {}), at: new Date(), fromStatus: from, toStatus: finalStatus, remark: text(req.body?.remark, 1000), after: (to === 'LOGIN_DONE' ? { ...(loginReference ? { loginReference } : {}), electricityArrearsPaise } : undefined) ?? rejected ?? dispatchUpdate ?? vendorHandoff ?? (selectedBankVendor ? { selectedVendor: selectedBankVendor.name, ...(to === 'BANK_LOAN_DONE' ? { bankName: item.bankProgress?.bankName, ifscCode: item.bankProgress?.ifscCode } : {}) } : undefined) ?? (Object.keys(subsidyDetails).length ? { subsidyDetails } : Object.keys(stageDetails).length ? { stageDetails } : to === 'DISBURSEMENT_DONE' ? { verification: 'DISBURSEMENT_DONE' } : undefined) });
   notifyTransition(item, to, from as ProcessStatus, text(req.body?.remark, 1000));
   if (to === 'DCR_DONE') {
     const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).select('state').lean() : await CustomerModel.findById(item.customer).select('state').lean();

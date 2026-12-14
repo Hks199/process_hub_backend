@@ -14,7 +14,7 @@ export const putApiCasesByidBankProgress: RequestHandler = async (req, res) => {
   if (!validBankProgress(from as BankProgressStatus, status as BankProgressStatus)) fail(400, 'Bank progress change is not permitted');
   const remark = text(req.body.remark, 1000);
   if (status === 'LOAN_REJECTED' && !remark) fail(400, 'A rejection reason is required');
-  const before = { status: from, bankName: item.bankProgress?.bankName, branch: item.bankProgress?.branch, loanReference: item.bankProgress?.loanReference, expectedDisbursementDate: item.bankProgress?.expectedDisbursementDate };
+  const before = { status: from, bankName: item.bankProgress?.bankName, ifscCode: item.bankProgress?.ifscCode, branch: item.bankProgress?.branch, loanReference: item.bankProgress?.loanReference, expectedDisbursementDate: item.bankProgress?.expectedDisbursementDate };
   const update: Record<string, unknown> = { ...before, status };
   for (const [field, max] of [['bankName', 120], ['branch', 120], ['loanReference', 100]] as const) {
     if (req.body[field] !== undefined) {

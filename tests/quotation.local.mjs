@@ -59,7 +59,7 @@ try{
  assert.equal((await request(`${casePath}/transition`,head,{status:'CUSTOMER_VERIFICATION_DONE'})).status,200);
  assert.equal((await request(`${casePath}/transition`,head,{status:'LOGIN_DONE'})).status,400);
  assert.equal((await request(`${casePath}/assign`,head,{role:'AE',userId:aeUser.id})).status,200);
- assert.equal((await request(`${casePath}/transition`,exec,{status:'LOGIN_DONE'})).status,200);
+ assert.equal((await request(`${casePath}/transition`,exec,{status:'LOGIN_DONE',loginReference:'REF-TEST'})).status,200);
  assert.equal((await request(quotePath,head,{},'DELETE')).status,200);
  assert.equal((await request(quotePath,head)).status,404);
  const audit=await ProcessCaseModel.findById(item.id).lean();assert.ok(audit.history.some(h=>h.remark?.includes('edited')));assert.ok(audit.history.some(h=>h.remark?.includes('deleted')));

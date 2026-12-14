@@ -1,4 +1,5 @@
 import { PROCESS_ROLE_LABELS } from '../process/roles.js';
+import { panelStages, panelRoles, type DepartmentPanel } from '../process/department-panels.js';
 import type { RequestHandler } from 'express';
 import { Types } from 'mongoose';
 import { CustomerDocumentModel } from '../models/customer-document.model.js';
@@ -43,6 +44,10 @@ export const getApiCasesPage: RequestHandler = async (req, res) => {
       { customerSource: 'PROCESS', customer: { $in: process.map(item => item._id) } }
     ] }];
   }
+  const panel = req.query.panel;
+  if (panel !== undefined && (!panelRoles.includes(actor(req).role as typeof panelRoles[number]) || (panel !== 'BANK' && panel !== 'DISCOM'))) fail(400, 'Invalid department panel');
+  const allowedStages = panel ? panelStages[panel as DepartmentPanel] : undefined;
+  if (allowedStages) filter.$and = [...((filter.$and as Record<string, unknown>[] | undefined) ?? []), { status: { $in: allowedStages } }];
   const from = req.query.from === undefined ? undefined : dateOnly(req.query.from);
   const to = req.query.to === undefined ? undefined : dateOnly(req.query.to);
   if (from && to && from > to) fail(400, 'From date must not be after to date');
@@ -62,7 +67,7 @@ export const getApiCasesPage: RequestHandler = async (req, res) => {
     }
   }
   const stage = req.query.stage;
-  if (stage !== undefined && (typeof stage !== 'string' || !visibleCaseStages(actor(req).role, actor(req).id).includes(stage as ProcessStatus))) fail(400, 'Invalid stage');
+  if (stage !== undefined && (typeof stage !== 'string' || (!visibleCaseStages(actor(req).role, actor(req).id).includes(stage as ProcessStatus) || (!!allowedStages && !allowedStages.includes(stage as ProcessStatus))))) fail(400, 'Invalid stage');
   // Aggregation does not perform Mongoose's normal ObjectId casting.
   const countFilter = { ...filter };
   for (const field of ['assignedAE', 'assignedABDH', 'assignedBE', 'assignedAOH', 'assignedOE', 'assignedVendor', 'assignedCP', 'assignedRM']) {
@@ -81,7 +86,7 @@ export const getApiCasesPage: RequestHandler = async (req, res) => {
   await Promise.all([populateCustomers(items), ProcessCaseModel.populate(items, { path: 'assignedAE', select: 'name' })]);
   const last = items[items.length - 1];
   const nextCursor = hasMore && last?.updatedAt ? encodeCaseCursor(last.updatedAt, last._id) : null;
-  res.json({ items, nextCursor, total, stageCounts, visibleStages: visibleCaseStages(actor(req).role, actor(req).id), overviewStages: overviewCaseStages(actor(req).role, actor(req).id) });
+  res.json({ items, nextCursor, total, stageCounts, visibleStages: visibleCaseStages(actor(req).role, actor(req).id).filter(s=>!allowedStages||allowedStages.includes(s)), overviewStages: overviewCaseStages(actor(req).role, actor(req).id).filter(s=>!allowedStages||allowedStages.includes(s)) });
 };
 
 export const getCaseStates: RequestHandler = async (req, res) => {
@@ -136,9 +141,9 @@ export const getApiCasesByid: RequestHandler = async (req, res) => {
   await item.populate({ path: 'customer', model: item.customerSource === 'PROCESS' ? ProcessCustomerModel : CustomerModel, select: customerFields });
   await item.populate(['assignedAE', 'assignedABDH', 'assignedBE', 'assignedAOH', 'assignedOE', 'assignedVendor', 'selectedVendor', 'assignedCP', 'assignedRM'].map(path => ({ path, select: 'name role' })));
   await item.populate('history.actor', 'name role');
-  if (['MD', 'PC', 'AH', 'BH', 'ABDH', 'DISCOM', 'BE', 'VDR', 'ACCOUNTANT'].includes(user.role)) await item.populate(['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: 'name role' })));
+  if (['MD', 'PC', 'BH', 'ABDH', 'DISCOM', 'BE', 'VDR', 'ACCOUNTANT'].includes(user.role)) await item.populate(['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: 'name role' })));
   const result = await resolveActivityNames(caseResponse(item, user));
-  res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: availableTransitions(item.status as ProcessStatus, user.role, assigned, outstanding) });
+  res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: item.status === 'CUSTOMER_VERIFICATION_DONE' && (!item.assignedAE || !item.adminReview?.customerVerified) ? [] : availableTransitions(item.status as ProcessStatus, user.role, assigned, outstanding) });
 };
 
 export const postApiCasesByidReview: RequestHandler = async (req, res) => {
@@ -180,15 +185,16 @@ export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
     : await getCase(req);
   if (!item) fail(404, 'Case not found');
   const targetRoles: Record<string, { field: 'assignedAE' | 'assignedABDH' | 'assignedBE' | 'assignedAOH' | 'assignedOE' | 'assignedVendor' | 'assignedCP' | 'assignedRM'; roles: ProcessRole[] }> = {
-    AOH: { field: 'assignedAOH', roles: ['OH'] }, ABDH: { field: 'assignedABDH', roles: ['BH', 'ABDH'] }, CP: { field: 'assignedCP', roles: ['AH'] }, RM: { field: 'assignedRM', roles: ['AH'] }, AE: { field: 'assignedAE', roles: ['AH'] }, BE: { field: 'assignedBE', roles: ['BH', 'ABDH'] }, OE: { field: 'assignedOE', roles: ['OH'] }, VDR: { field: 'assignedVendor', roles: ['OH'] }
+    AOH: { field: 'assignedAOH', roles: ['OH'] }, ABDH: { field: 'assignedABDH', roles: ['BH', 'ABDH'] }, CP: { field: 'assignedCP', roles: ['AH', 'BH', 'ABDH'] }, RM: { field: 'assignedRM', roles: ['AH'] }, AE: { field: 'assignedAE', roles: ['AH'] }, BE: { field: 'assignedBE', roles: ['BH', 'ABDH'] }, OE: { field: 'assignedOE', roles: ['OH'] }, VDR: { field: 'assignedVendor', roles: ['OH'] }
   };
   const rule = targetRoles[target]; if (!rule) return fail(400, 'Invalid assignment role');
   requireRole(user, 'MD', 'PC', ...rule.roles);
+  if (target === 'CP' && ['BH', 'ABDH', 'DISCOM'].includes(user.role) && !['BANK_LOAN_DONE_WITH_NAME_CORRECTION', 'CORRECTION_DOCUMENT_REQUIRED', 'CORRECTION_DOCUMENT_PROVIDED', 'NAME_CORRECTION', 'NAME_CORRECTION_IN_PROCESS', 'NAME_CHANGE', 'NAME_DOCUMENT_SUBMITTED_TO_DISCOM', 'NAME_DOCUMENT_REQUIRED', 'NAME_DOCUMENT_PROVIDED', 'NAME_CHANGE_IN_PROCESS'].includes(item.status)) fail(400, 'Channel Partner assignment by BDH is available for name change cases');
   if (target === 'AE' && ['ADMIN_REVIEW', 'QUOTATION_SENT'].includes(item.status)) fail(400, 'Complete customer verification after sending the quotation before assigning an admin executive');
   if (target === 'AE' && !item.adminReview?.customerVerified) fail(400, 'Verify the customer details before assigning an admin executive');
-  const nameAssignment = ['NAME_CHANGE', 'NAME_CORRECTION', 'NAME_CHANGE_IN_PROCESS', 'NAME_CORRECTION_IN_PROCESS'].includes(item.status);
-  if (target === 'BE' && !nameAssignment && !bankApprovalVerified(item)) fail(400, 'BDH must verify the current Digital Approval Letter And Quotation before assigning a BANK and DISCOM Executive');
-  if (target === 'BE' && !nameAssignment && !['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status)) fail(400, 'Bank assignment is not available at this stage');
+  const discomAssignment = panelStages.DISCOM.includes(item.status as ProcessStatus);
+  if (target === 'BE' && !discomAssignment && !bankApprovalVerified(item)) fail(400, 'BDH must verify the current Digital Approval Letter And Quotation before assigning a BANK and DISCOM Executive');
+  if (target === 'BE' && !discomAssignment && !['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status)) fail(400, 'Bank assignment is not available at this stage');
   if (target === 'AOH' && !['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE', 'MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'INSTALLATION_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED'].includes(item.status)) fail(400, 'Assistant Operation Head assignment is unavailable at this stage');
   if (target === 'OE' && !['MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS'].includes(item.status)) fail(400, 'Assign an operation executive after material dispatch');
   if (target === 'VDR' && (!['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(item.status) || verifiedPaise(item.disbursements) <= 0)) fail(400, 'Vendor assignment requires a verified disbursement');
