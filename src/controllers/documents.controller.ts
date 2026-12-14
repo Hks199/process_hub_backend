@@ -201,6 +201,7 @@ function documentType(value: unknown): string {
 }
 
 async function replaceDocument(item: Awaited<ReturnType<typeof getCase>>, user: Actor, type: string, next: { source: 'LINK' | 'S3'; url?: string; key?: string; fileName: string; mimeType?: string; scanStatus?: 'CLEAN' | 'NOT_SCANNED' }) {
+  if (type === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION') item.set('bankApprovalChecklist', undefined);
   const oldKeys = item.documents.filter(d => d.documentType === type && d.source === 'S3' && d.key).map(d => d.key!);
   item.set('documents', item.documents.filter(d => d.documentType !== type));
   item.documents.push({ documentType: type, ...next, updatedBy: new Types.ObjectId(user.id), updatedAt: new Date() });

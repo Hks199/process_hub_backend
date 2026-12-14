@@ -82,6 +82,7 @@
   "POST /api/users/:id/unlock",
   "POST /api/users/bulk-create",
   "POST /api/users/bulk-preview",
+  "PUT /api/cases/:id/bank-approval-checklist",
   "PUT /api/cases/:id/bank-progress",
   "PUT /api/cases/:id/dispatch-review",
   "PUT /api/cases/:id/documents/:type/content",

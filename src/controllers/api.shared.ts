@@ -48,6 +48,7 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
   delete (result as { documents?: unknown }).documents;
   delete (result as { pendingUploads?: unknown }).pendingUploads;
   delete (result as { notifications?: unknown }).notifications;
+  if (!['MD', 'PC', 'AH', 'AE', 'BH', 'ABDH', 'DISCOM', 'BE', 'CP'].includes(user.role)) delete (result as { bankApprovalChecklist?: unknown }).bankApprovalChecklist;
   if (user.role === 'VDR' && result.dispatchReview) delete (result.dispatchReview as { conversationNotes?: string }).conversationNotes;
   // Bank and admin executives do not need installation photographs or DCR files.
   if (!['MD', 'PC', 'AH', 'OH', 'AOH', 'OE', 'VDR', 'DISCOM', 'BH', 'ABDH'].includes(user.role)) result.attachments.splice(0);
@@ -58,6 +59,10 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
   result.followUps = result.followUps.filter(followUp => followUp.kind === 'BANK' ? canViewBank : canViewAdmin) as typeof result.followUps;
   result.history = result.history.filter(entry => entry.kind !== 'BANK_PROGRESS' || (canViewBank && user.role !== 'AH')).filter(entry => entry.kind !== 'FOLLOW_UP' || ((entry.after as { kind?: string } | undefined)?.kind === 'BANK' ? canViewBank : canViewAdmin)) as typeof result.history;
   for (const entry of result.history) {
+    if (!['MD', 'PC', 'AH', 'AE', 'BH', 'ABDH', 'DISCOM', 'BE', 'CP'].includes(user.role)) {
+      if (entry.kind === 'REVIEW' && entry.remark === 'Approval PDF checklist reviewed') delete entry.after;
+      if (entry.toStatus === 'BANK_LOAN_DONE' && entry.after && typeof entry.after === 'object') { delete (entry.after as Record<string, unknown>).bankPdfChecklist; delete (entry.after as Record<string, unknown>).checklistDocument; }
+    }
     delete (entry as { idempotencyKeyHash?: string }).idempotencyKeyHash;
     delete (entry as { commandHash?: string }).commandHash;
   }

@@ -6,6 +6,7 @@ import type { RequestHandler } from 'express';
 import { Types } from 'mongoose';
 import { createHash } from 'node:crypto';
 import { isAssigned } from '../process/access.js';
+import { BANK_PDF_CHECKLIST } from '../process/bank-pdf-checklist.js';
 import { parseMeteringDetails } from '../process/metering.js';
 import { toPaise,verifiedPaise } from '../process/money.js';
 import { ProcessCaseModel } from '../process/process-case.model.js';
@@ -95,6 +96,13 @@ export const transitionCase: RequestHandler = async (req, res) => {
     item.set('bankProgress.ifscCode', req.body.bankIfscCode.trim().toUpperCase());
     const document = item.documents.find(d => d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && ['CLEAN', 'NOT_SCANNED'].includes(d.scanStatus ?? '') && d.key);
     if (!document) fail(400, 'Upload the Digital Approval Letter And Quoatation PDF before marking Bank Loan Online Done');
+    const checked: unknown = req.body?.bankPdfChecklist;
+    if (req.body?.bankPdfChecklistReviewed !== true || !Array.isArray(checked) || checked.some(value => typeof value !== 'string' || !BANK_PDF_CHECKLIST.includes(value as typeof BANK_PDF_CHECKLIST[number])) || new Set(checked).size !== checked.length) fail(400, 'Review the approval PDF checklist before continuing');
+    const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).select('state').lean() : await CustomerModel.findById(item.customer).select('state').lean();
+    if (!customer) fail(400, 'Customer details are unavailable');
+    const includesOdisha = ['odisha', 'orissa'].includes((customer.state || '').trim().toLowerCase().replace(/[^a-z]/g, ''));
+    if (!includesOdisha && checked.includes('ODISHA_METER_REFERENCE_ELECTRIC_BILL')) fail(400, 'The Odisha checklist item only applies to Odisha customers');
+    item.set('bankApprovalChecklist', { document: document._id, checked, includesOdisha, reviewedBy: new Types.ObjectId(user.id), reviewedAt: new Date() });
   }
   if (['BANK_LOAN_DONE', 'BANK_LOAN_DONE_WITH_NAME_CORRECTION'].includes(to)) {
     if (!Types.ObjectId.isValid(req.body?.vendorId)) fail(400, 'Choose an active vendor');
@@ -199,7 +207,7 @@ export const transitionCase: RequestHandler = async (req, res) => {
   // A subsequent disbursement after subsidy must not restart installation.
   const finalStatus = to === 'DISBURSEMENT_DONE' && item.history.some(h => h.toStatus === 'SUBSIDY_DONE') ? 'SUBSIDY_DONE' : to;
   item.status = finalStatus;
-  item.history.push({ kind: 'STATUS', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, requestId: res.locals.requestId, ...(keyHash && commandHash ? { idempotencyKeyHash: keyHash, commandHash } : {}), at: new Date(), fromStatus: from, toStatus: finalStatus, remark: text(req.body?.remark, 1000), after: (to === 'LOGIN_DONE' ? { ...(loginReference ? { loginReference } : {}), electricityArrearsPaise } : undefined) ?? (to === 'DISBURSEMENT_SUBMITTED' ? { utr: item.pendingDisbursement?.utr, proofDocumentId: disbursementProofId?.toString() } : undefined) ?? rejected ?? dispatchUpdate ?? vendorHandoff ?? (selectedBankVendor ? { selectedVendor: selectedBankVendor.name, ...(to === 'BANK_LOAN_DONE' ? { bankName: item.bankProgress?.bankName, ifscCode: item.bankProgress?.ifscCode } : {}) } : undefined) ?? (Object.keys(subsidyDetails).length ? { subsidyDetails } : Object.keys(stageDetails).length ? { stageDetails } : to === 'DISBURSEMENT_DONE' ? { verification: 'DISBURSEMENT_DONE' } : undefined) });
+  item.history.push({ kind: 'STATUS', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, requestId: res.locals.requestId, ...(keyHash && commandHash ? { idempotencyKeyHash: keyHash, commandHash } : {}), at: new Date(), fromStatus: from, toStatus: finalStatus, remark: text(req.body?.remark, 1000), after: (to === 'LOGIN_DONE' ? { ...(loginReference ? { loginReference } : {}), electricityArrearsPaise } : undefined) ?? (to === 'DISBURSEMENT_SUBMITTED' ? { utr: item.pendingDisbursement?.utr, proofDocumentId: disbursementProofId?.toString() } : undefined) ?? rejected ?? dispatchUpdate ?? vendorHandoff ?? (selectedBankVendor ? { selectedVendor: selectedBankVendor.name, ...(to === 'BANK_LOAN_DONE' ? { bankName: item.bankProgress?.bankName, ifscCode: item.bankProgress?.ifscCode, bankPdfChecklist: item.bankApprovalChecklist?.checked, checklistDocument: item.bankApprovalChecklist?.document?.toString() } : {}) } : undefined) ?? (Object.keys(subsidyDetails).length ? { subsidyDetails } : Object.keys(stageDetails).length ? { stageDetails } : to === 'DISBURSEMENT_DONE' ? { verification: 'DISBURSEMENT_DONE' } : undefined) });
   notifyTransition(item, to, from as ProcessStatus, text(req.body?.remark, 1000));
   if (to === 'DCR_DONE') {
     const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).select('state').lean() : await CustomerModel.findById(item.customer).select('state').lean();

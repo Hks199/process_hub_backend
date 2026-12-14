@@ -1,4 +1,5 @@
 import { PROCESS_ROLE_LABELS } from '../process/roles.js';
+import { BANK_PDF_CHECKLIST } from '../process/bank-pdf-checklist.js';
 import { panelStages, panelRoles, type DepartmentPanel } from '../process/department-panels.js';
 import type { RequestHandler } from 'express';
 import { Types } from 'mongoose';
@@ -144,6 +145,25 @@ export const getApiCasesByid: RequestHandler = async (req, res) => {
   if (['MD', 'PC', 'BH', 'ABDH', 'DISCOM', 'BE', 'VDR', 'ACCOUNTANT'].includes(user.role)) await item.populate(['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: path === 'selectedVendor' && ['OH', 'AOH', 'MD', 'PC'].includes(user.role) ? 'name role mobile' : 'name role' })));
   const result = await resolveActivityNames(caseResponse(item, user));
   res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: (item.status === 'CUSTOMER_VERIFICATION_DONE' && (!item.assignedAE || !item.adminReview?.customerVerified) ? [] : availableTransitions(item.status as ProcessStatus, user.role, assigned, outstanding)).filter(to => to !== 'SEND_TO_VENDOR' || (item.dispatchReview?.customerVerified === 'YES' && item.dispatchReview?.vendorVerified === 'YES')) });
+};
+
+export const putApiCasesByidBankChecklist: RequestHandler = async (req, res) => {
+  const user = actor(req); requireRole(user, 'MD', 'PC', 'AH', 'AE'); const item = await getCase(req);
+  if (item.status !== 'BANK_LOAN_DONE') fail(400, 'The checklist can be updated at Bank Loan Online Done');
+  if (!Number.isSafeInteger(req.body?.expectedVersion) || req.body.expectedVersion !== (item.__v ?? 0)) fail(409, 'The case changed; reload before updating the checklist');
+  const document = item.documents.find(d => d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && ['CLEAN', 'NOT_SCANNED'].includes(d.scanStatus ?? '') && d.key);
+  if (!document) fail(400, 'Upload the approval PDF first');
+  const checked: unknown = req.body?.checked;
+  if (req.body?.reviewed !== true || !Array.isArray(checked) || checked.some(value => typeof value !== 'string' || !BANK_PDF_CHECKLIST.includes(value as typeof BANK_PDF_CHECKLIST[number])) || new Set(checked).size !== checked.length) fail(400, 'Review the approval PDF checklist before saving');
+  const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).select('state').lean() : await CustomerModel.findById(item.customer).select('state').lean();
+  if (!customer) fail(400, 'Customer details are unavailable');
+  const includesOdisha = ['odisha', 'orissa'].includes((customer.state || '').trim().toLowerCase().replace(/[^a-z]/g, ''));
+  if (!includesOdisha && checked.includes('ODISHA_METER_REFERENCE_ELECTRIC_BILL')) fail(400, 'The Odisha checklist item only applies to Odisha customers');
+  item.set('bankApprovalChecklist', { document: document._id, checked, includesOdisha, reviewedBy: new Types.ObjectId(user.id), reviewedAt: new Date() });
+  item.set('bankApprovalReview', undefined);
+  item.history.push({ kind: 'REVIEW', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, at: new Date(), remark: 'Approval PDF checklist reviewed', after: { documentId: document._id.toString(), checked } });
+  notifyCase(item, 'Approval PDF checklist updated; review the approval letter', 'BH');
+  await item.save(); res.json(caseResponse(item, user));
 };
 
 export const postApiCasesByidReview: RequestHandler = async (req, res) => {
