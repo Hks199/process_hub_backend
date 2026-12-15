@@ -14,7 +14,7 @@ import { ProcessSettingModel } from '../process/process-setting.model.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
 import { parseSubsidyDetails } from '../process/subsidy.js';
 import { STATUSES,validateTransition,type ProcessStatus } from '../process/workflow.js';
-import { actor,availableCaseActions,bankApprovalVerified,bucket,caseResponse,dateOnly,documentReadiness,fail,getCase,getCustomerCase,notifyTransition,resolveActivityNames,s3,text } from './api.shared.js';
+import { actor,availableCaseActions,bankApprovalVerified,vendorQuotationVerified,bucket,caseResponse,dateOnly,documentReadiness,fail,getCase,getCustomerCase,notifyTransition,resolveActivityNames,s3,text } from './api.shared.js';
 
 export const getApiCasesByidAvailableActions: RequestHandler = async (req, res) => { res.json(await availableCaseActions(await getCase(req), actor(req))); };
 
@@ -85,8 +85,9 @@ export const transitionCase: RequestHandler = async (req, res) => {
     if (odisha && keys.length !== 1) fail(400, 'Select exactly one login certificate');
     item.set('loginDetails', { referenceNumber: loginReference, electricityArrearsPaise, recordedBy: new Types.ObjectId(user.id), recordedAt: new Date() });
   }
-  if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && !bankApprovalVerified(item)) fail(400, 'BDH must verify the current Digital Approval Letter And Quotation before bank submission');
-  if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && user.role === 'BE' && !item.assignedBE) fail(400, 'Assign a BANK and DISCOM Executive before submitting documents to the bank');
+  if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && !bankApprovalVerified(item)) fail(400, 'BDH must verify the current Digital Approval Letter before bank submission');
+  if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && !vendorQuotationVerified(item)) fail(400, 'BDH or ABDH must verify the current Vendor Quotation before bank submission');
+  if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && user.role === 'BE' && !item.bankAssignee) fail(400, 'Assign a BANK and DISCOM Executive before submitting documents to the bank');
   if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && (!item.bankProgress?.status || ['NOT_STARTED', 'DOCUMENT_PREPARATION'].includes(item.bankProgress.status))) item.set('bankProgress.status', 'DOCUMENT_SENT_TO_BANK');
   let selectedBankVendor: { _id: Types.ObjectId; name: string } | null = null;
   if (to === 'BANK_LOAN_DONE') {
@@ -95,7 +96,9 @@ export const transitionCase: RequestHandler = async (req, res) => {
     item.set('bankProgress.bankName', req.body.bankName.trim());
     item.set('bankProgress.ifscCode', req.body.bankIfscCode.trim().toUpperCase());
     const document = item.documents.find(d => d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && ['CLEAN', 'NOT_SCANNED'].includes(d.scanStatus ?? '') && d.key);
-    if (!document) fail(400, 'Upload the Digital Approval Letter And Quoatation PDF before marking Bank Loan Online Done');
+    if (!document) fail(400, 'Upload the Digital Approval Letter PDF before marking Bank Loan Online Done');
+    const vendorQuotation = item.documents.find(d => d.documentType === 'VENDOR_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && ['CLEAN', 'NOT_SCANNED'].includes(d.scanStatus ?? '') && d.key);
+    if (!vendorQuotation) fail(400, 'Upload the Vendor Quotation PDF before marking Bank Loan Online Done');
     const checked: unknown = req.body?.bankPdfChecklist;
     if (req.body?.bankPdfChecklistReviewed !== true || !Array.isArray(checked) || checked.some(value => typeof value !== 'string' || !BANK_PDF_CHECKLIST.includes(value as typeof BANK_PDF_CHECKLIST[number])) || new Set(checked).size !== checked.length) fail(400, 'Review the approval PDF checklist before continuing');
     const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).select('state').lean() : await CustomerModel.findById(item.customer).select('state').lean();

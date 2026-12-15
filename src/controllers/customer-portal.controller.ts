@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import bcrypt from 'bcryptjs';
+import { Types } from 'mongoose';
 import type { RequestHandler } from 'express';
-import { actor, fail, getCase, requireRole } from './api.shared.js';
+import { actor, fail, getCase, id, requireRole } from './api.shared.js';
 import { ProcessCustomerModel } from '../models/process-customer.model.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
 import { ProcessSessionModel } from '../models/process-session.model.js';
@@ -49,10 +50,12 @@ export const getCustomerPortal: RequestHandler = async (req, res) => {
   if (!account?.customerAccount || account.mustChangePassword) return fail(403, 'Password change required');
   const customer = await ProcessCustomerModel.findById(account.customerAccount).select('customerName customerCode').lean();
   if (!customer) return fail(404, 'Customer not found');
-  const item = await ProcessCaseModel.findOne({ customer: customer._id, customerSource: 'PROCESS' }).select('status history.kind history.toStatus history.at assignedAE assignedABDH assignedBE assignedAOH assignedOE assignedCP assignedVendor updatedAt').lean();
+  const item = await ProcessCaseModel.findOne({ customer: customer._id, customerSource: 'PROCESS' }).select('status history.kind history.toStatus history.at notifications bankAssignee bankAssigneeRole assignedAE assignedABDH assignedBE assignedAOH assignedOE assignedCP assignedVendor updatedAt').lean();
   if (!item) return fail(404, 'Case not found');
-  const roles = currentResponsibleRoles(item.status, false);
+  const bankStage = ['BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status);
+  const roles = currentResponsibleRoles(item.status, false).filter(role => !bankStage || (role !== 'CP' && role !== 'BE') || role === item.bankAssigneeRole);
   const assignments: Partial<Record<ProcessRole, unknown>> = { AE: item.assignedAE, BH: item.assignedABDH, BE: item.assignedBE, OH: item.assignedAOH, OE: item.assignedOE, CP: item.assignedCP, VDR: item.assignedVendor };
+  if (bankStage && item.bankAssignee && (item.bankAssigneeRole === 'CP' || item.bankAssigneeRole === 'BE')) assignments[item.bankAssigneeRole] = item.bankAssignee;
   // Heads are team-level contacts when no individual head was assigned to the case.
   const teamRoles: Partial<Record<ProcessRole, ProcessRole[]>> = { AH: ['AH'], BH: ['BH', 'ABDH'], OH: ['OH', 'AOH'] };
   const ids = roles.flatMap(role => assignments[role] ? [String(assignments[role])] : []);
@@ -68,5 +71,16 @@ export const getCustomerPortal: RequestHandler = async (req, res) => {
   const timeline: { status: typeof item.status; at: Date | null; current: boolean }[] = item.history.filter(entry => entry.kind === 'STATUS' && entry.toStatus).map(entry => ({ status: entry.toStatus!, at: entry.at ?? null, current: false }));
   if (timeline.length && timeline[timeline.length - 1]!.status === item.status) timeline[timeline.length - 1]!.current = true;
   else timeline.push({ status: item.status, at: null, current: true });
-  res.json({ customer: { name: customer.customerName, code: customer.customerCode }, status: item.status, updatedAt: item.updatedAt, responsible, timeline });
+  const notifications = item.notifications.filter(n => n.targetCustomer?.toString() === customer._id.toString()).map(n => ({ id: n._id.toString(), message: n.message, createdAt: n.createdAt, read: n.readBy.some(reader => reader.toString() === actor(req).id) })).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  res.json({ customer: { name: customer.customerName, code: customer.customerCode }, status: item.status, updatedAt: item.updatedAt, responsible, timeline, notifications, unreadCount: notifications.filter(n => !n.read).length });
+};
+
+export const markCustomerNotificationRead: RequestHandler = async (req, res) => {
+  const user = actor(req); requireRole(user, 'CUSTOMER');
+  const account = await ProcessUserModel.findById(user.id).select('customerAccount mustChangePassword').lean();
+  if (!account?.customerAccount || account.mustChangePassword) return fail(403, 'Password change required');
+  const notificationId = new Types.ObjectId(id(req.params.notificationId));
+  const result = await ProcessCaseModel.updateOne({ customer: account.customerAccount, customerSource: 'PROCESS', notifications: { $elemMatch: { _id: notificationId, targetCustomer: account.customerAccount } } }, { $addToSet: { 'notifications.$.readBy': new Types.ObjectId(user.id) } });
+  if (!result.matchedCount) return fail(404, 'Notification not found');
+  res.status(204).end();
 };

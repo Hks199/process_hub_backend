@@ -7,6 +7,7 @@ import { logger } from '../config/logger.js';
 import { CustomerDocumentModel } from '../models/customer-document.model.js';
 import { CustomerModel } from '../models/customer.model.js';
 import { ProcessCustomerModel } from '../models/process-customer.model.js';
+import { isAssigned } from '../process/access.js';
 import { isChhattisgarh, renderPpa } from '../process/ppa.js';
 import { renderCspdcl } from '../process/cspdcl.js';
 import { dateOnly,notifyCase } from './api.shared.js';
@@ -19,7 +20,7 @@ export const getApiCasesByidDocuments: RequestHandler = async (req, res) => {
   const item = await getCase(req);
   const management = actor(req).role !== 'CP' && item.customerSource === 'MANAGEMENT' ? await CustomerDocumentModel.find({ customer: item.customer }).select('documentType fileName mimeType verificationStatus uploadedAt').lean() : [];
   const decisions = new Map((item.adminReview?.documentReviews ?? []).map(review => [review.document.toString(), review.decision]));
-  res.json([...management.map(d => ({ ...d, verificationStatus: decisions.get(d._id.toString()) ?? 'PENDING' })), ...item.documents.filter(d => actor(req).role !== 'CP' || ['NAME_CHANGE_PROOF', 'NAME_REQUESTED_DOCUMENT', 'DISBURSEMENT_PROOF', 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION'].includes(d.documentType)).filter(d => d.documentType !== 'DISBURSEMENT_PROOF' || ['MD', 'PC', 'BH', 'ABDH', 'DISCOM', 'BE', 'CP'].includes(actor(req).role)).filter(d => !['PPA_AGREEMENT', 'CSPDCL_APPLICATION'].includes(d.documentType) || ['MD', 'PC', 'AH', 'DISCOM', 'BH', 'ABDH'].includes(actor(req).role)).map(d => ({ _id: d._id, documentType: d.documentType, fileName: d.fileName, mimeType: d.mimeType, verificationStatus: d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' ? (item.bankApprovalReview?.document?.toString() === d._id.toString() ? item.bankApprovalReview?.decision ?? 'PENDING' : 'PENDING') : decisions.get(d._id.toString()) ?? 'PENDING', uploadedAt: d.updatedAt, source: d.source }))]);
+  res.json([...management.map(d => ({ ...d, verificationStatus: decisions.get(d._id.toString()) ?? 'PENDING' })), ...item.documents.filter(d => actor(req).role !== 'CP' || ['NAME_CHANGE_PROOF', 'NAME_REQUESTED_DOCUMENT', 'DISBURSEMENT_PROOF', 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION', 'VENDOR_QUOTATION'].includes(d.documentType)).filter(d => d.documentType !== 'DISBURSEMENT_PROOF' || ['MD', 'PC', 'BH', 'ABDH', 'DISCOM', 'BE', 'CP'].includes(actor(req).role)).filter(d => !['PPA_AGREEMENT', 'CSPDCL_APPLICATION'].includes(d.documentType) || ['MD', 'PC', 'AH', 'DISCOM', 'BH', 'ABDH'].includes(actor(req).role)).map(d => ({ _id: d._id, documentType: d.documentType, fileName: d.fileName, mimeType: d.mimeType, verificationStatus: d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' ? (item.bankApprovalReview?.document?.toString() === d._id.toString() ? item.bankApprovalReview?.decision ?? 'PENDING' : 'PENDING') : d.documentType === 'VENDOR_QUOTATION' ? (item.vendorQuotationReview?.document?.toString() === d._id.toString() ? item.vendorQuotationReview?.decision ?? 'PENDING' : 'PENDING') : decisions.get(d._id.toString()) ?? 'PENDING', uploadedAt: d.updatedAt, source: d.source }))]);
 };
 
 export const getApiCasesByidDocumentsBydocumentId: RequestHandler = async (req, res) => {
@@ -28,7 +29,7 @@ export const getApiCasesByidDocumentsBydocumentId: RequestHandler = async (req, 
   const documentId = id(req.params.documentId);
   const own = item.documents.find(d => d._id.toString() === documentId);
   if (own) {
-    if (actor(req).role === 'CP' && !['NAME_CHANGE_PROOF', 'NAME_REQUESTED_DOCUMENT', 'DISBURSEMENT_PROOF', 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION'].includes(own.documentType)) fail(404, 'Document not found');
+    if (actor(req).role === 'CP' && !['NAME_CHANGE_PROOF', 'NAME_REQUESTED_DOCUMENT', 'DISBURSEMENT_PROOF', 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION', 'VENDOR_QUOTATION'].includes(own.documentType)) fail(404, 'Document not found');
     if (own.documentType === 'DISBURSEMENT_PROOF') requireRole(actor(req), 'MD', 'PC', 'BH', 'BE', 'CP');
     if (['PPA_AGREEMENT', 'CSPDCL_APPLICATION'].includes(own.documentType)) requireRole(actor(req), 'MD', 'PC', 'AH', 'DISCOM');
     if (own.source === 'LINK') return res.json({ url: googleDriveLink(own.url) });
@@ -102,7 +103,7 @@ export const postApiCasesByidCspdclApplication: RequestHandler = async (req, res
 export const putApiCasesByidDocumentsBytypeLink: RequestHandler = async (req, res) => {
   const user = actor(req); requireRole(user, 'MD', 'PC', 'AH', 'AE');
   const item = await getCase(req), type = documentType(req.params.type);
-  if (type === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION') fail(400, 'Upload a PDF for the digital approval letter and quotation');
+  if (['DIGITAL_APPROVAL_LETTER_AND_QUOTATION', 'VENDOR_QUOTATION'].includes(type)) fail(400, 'Upload a PDF for this document');
   let url: string; try { url = googleDriveLink(req.body?.url); } catch (error) { return fail(400, (error as Error).message); }
   res.json(await replaceDocument(item, user, type, { source: 'LINK', url, fileName: type }));
 };
@@ -110,7 +111,7 @@ export const putApiCasesByidDocumentsBytypeLink: RequestHandler = async (req, re
 export const putApiCasesByidDocumentsBytypeContent: RequestHandler = async (req, res) => {
   const user = actor(req); requireRole(user, 'MD', 'PC', 'AH', 'AE');
   const item = await getCase(req), type = documentType(req.params.type), mimeType = req.get('content-type') ?? '', data = req.body;
-  if (type === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && (!['LOGIN_DONE', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'BANK_LOAN', 'BANK_LOAN_DONE'].includes(item.status) || mimeType !== 'application/pdf')) fail(400, 'Upload a PDF before or at Bank Loan Online Done');
+  if (['DIGITAL_APPROVAL_LETTER_AND_QUOTATION', 'VENDOR_QUOTATION'].includes(type) && (!['LOGIN_DONE', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'BANK_LOAN', 'BANK_LOAN_DONE'].includes(item.status) || mimeType !== 'application/pdf')) fail(400, 'Upload a PDF before or at Bank Loan Online Done');
   if (!bucket || !process.env.AWS_REGION) fail(503, 'File storage is not configured');
   if (!Buffer.isBuffer(data) || !data.length) fail(400, 'A file is required');
   if (!matchesFileSignature(data, mimeType)) fail(400, 'File content does not match its declared type');
@@ -134,7 +135,7 @@ export const postApiCasesByidUploads: RequestHandler = async (req, res) => {
   else if (['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].includes(kind)) { requireRole(user, 'VDR', 'MD', 'PC'); if (item.status !== 'INSTALLATION_DONE') fail(400, 'Upload is unavailable at this stage'); }
   else if (kind === 'LOGIN_CERTIFICATE') { requireRole(user, 'AH', 'AE', 'MD', 'PC'); if (item.status !== 'CUSTOMER_VERIFICATION_DONE') fail(400, 'Upload is unavailable at this stage'); }
   else if (kind === 'NAME_CHANGE_PROOF') { requireRole(user, 'CP', 'BE', 'MD', 'PC'); if (item.status !== 'NAME_CHANGE_IN_PROCESS') fail(400, 'Upload is unavailable at this stage'); }
-  else if (kind === 'DISBURSEMENT_PROOF') { requireRole(user, 'CP', 'BE', 'MD', 'PC'); if (!['LOAN_SANCTION_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status)) fail(400, 'Upload is unavailable at this stage'); }
+  else if (kind === 'DISBURSEMENT_PROOF') { requireRole(user, 'CP', 'BE', 'MD', 'PC'); if (!isAssigned(user.role, user.id, item)) fail(403, 'Only the assigned bank team member can upload the disbursement proof'); if (!['LOAN_SANCTION_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status)) fail(400, 'Upload is unavailable at this stage'); }
   else if (kind === 'NAME_REQUESTED_DOCUMENT') { requireRole(user, 'BH', 'MD', 'PC'); if (!['NAME_DOCUMENT_REQUIRED', 'CORRECTION_DOCUMENT_REQUIRED'].includes(item.status)) fail(400, 'Upload is unavailable at this stage'); }
   else fail(400, 'Invalid document type');
   const category = kind === 'INSTALLATION_PHOTO' ? text(req.body?.category, 30) || 'OTHER' : undefined;
@@ -202,10 +203,11 @@ function documentType(value: unknown): string {
 
 async function replaceDocument(item: Awaited<ReturnType<typeof getCase>>, user: Actor, type: string, next: { source: 'LINK' | 'S3'; url?: string; key?: string; fileName: string; mimeType?: string; scanStatus?: 'CLEAN' | 'NOT_SCANNED' }) {
   if (type === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION') item.set('bankApprovalChecklist', undefined);
+  if (type === 'VENDOR_QUOTATION') item.set('vendorQuotationReview', undefined);
   const oldKeys = item.documents.filter(d => d.documentType === type && d.source === 'S3' && d.key).map(d => d.key!);
   item.set('documents', item.documents.filter(d => d.documentType !== type));
   item.documents.push({ documentType: type, ...next, updatedBy: new Types.ObjectId(user.id), updatedAt: new Date() });
-  item.history.push({ kind: 'NOTE', actor: new Types.ObjectId(user.id), at: new Date(), remark: `Document updated: ${type}` });
+  item.history.push({ kind: 'NOTE', actor: new Types.ObjectId(user.id), at: new Date(), remark: `Document updated: ${type === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' ? 'Digital Approval Letter' : type}` });
   await item.save();
   let cleanupPending = false;
   for (const key of oldKeys) {

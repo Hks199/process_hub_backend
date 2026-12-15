@@ -92,7 +92,7 @@ export function validateTransition(input: TransitionInput): void {
   }
   if (((input.from === 'NAME_MODIFICATION_DONE' && input.to === 'NAME_CHANGE') || (input.from === 'NAME_CORRECTION_DONE' && input.to === 'NAME_CORRECTION')) && !input.remark?.trim()) throw new Error('A remark is required when returning a name request');
   if (['NAME_CHANGE_IN_PROCESS', 'NAME_DOCUMENT_REQUIRED', 'CORRECTION_DOCUMENT_REQUIRED'].includes(input.to) && !input.remark?.trim()) throw new Error('A remark is required for this name change stage');
-  if (['DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE'].includes(input.to) && !input.remark?.trim()) throw new Error('A remark is required for this bank stage');
+  if (['DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'DISBURSEMENT_SUBMITTED'].includes(input.to) && !input.remark?.trim()) throw new Error('A remark is required for this bank stage');
   if (input.to === 'MATERIAL_NOT_AVAILABLE' && !input.remark?.trim()) throw new Error('A dispatch remark is required');
   if (input.to === 'INSTALLATION_HOLD' && !input.remark?.trim()) throw new Error('A hold reason is required');
   if (input.to === 'DISBURSEMENT_REJECTED' && !input.remark?.trim()) throw new Error('A rejection reason is required');

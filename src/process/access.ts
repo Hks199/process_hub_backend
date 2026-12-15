@@ -1,3 +1,4 @@
+import { Types } from 'mongoose';
 import { canonicalRole, type ProcessRole } from './roles.js';
 import { STATUSES, availableTransitions, type ProcessStatus } from './workflow.js';
 import { currentResponsibleRoles } from './tasks.js';
@@ -7,9 +8,9 @@ export function caseVisibility(role: ProcessRole, userId: string): Record<string
   if (['MD', 'PC', 'AH'].includes(role)) return {};
   if (role === 'BH' || role === 'ABDH' || role === 'DISCOM') return { status: { $in: ['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'DISBURSEMENT_SUBMITTED', 'DISBURSEMENT_REJECTED', 'DISBURSEMENT_DONE', 'SUBSIDY_DONE', 'BANK_LOAN_DONE_WITH_NAME_CORRECTION', 'CORRECTION_DOCUMENT_REQUIRED', 'CORRECTION_DOCUMENT_PROVIDED', 'NAME_CHANGE', 'NAME_DOCUMENT_SUBMITTED_TO_DISCOM', 'NAME_DOCUMENT_REQUIRED', 'NAME_DOCUMENT_PROVIDED', 'NAME_CHANGE_IN_PROCESS', 'NAME_CORRECTION', 'NAME_CORRECTION_IN_PROCESS', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'DCR_DONE', 'NET_METERING_IN_PROCESS', 'NET_METERING_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED', 'INSPECTION_DONE', 'GENERATION_METER_ON'] } };
   if (role === 'AE') return { assignedAE: userId };
-  if (role === 'CP') return { assignedCP: userId };
+  if (role === 'CP') return { $and: [{ $or: [{ assignedCP: new Types.ObjectId(userId) }, { bankAssignee: new Types.ObjectId(userId), bankAssigneeRole: 'CP' }] }] };
   if (role === 'RM') return { assignedRM: userId };
-  if (role === 'BE') return { assignedBE: userId, status: { $in: ['BANK_LOAN_DONE_WITH_NAME_CORRECTION', 'CORRECTION_DOCUMENT_REQUIRED', 'CORRECTION_DOCUMENT_PROVIDED', 'NAME_CHANGE', 'NAME_DOCUMENT_SUBMITTED_TO_DISCOM', 'NAME_DOCUMENT_REQUIRED', 'NAME_DOCUMENT_PROVIDED', 'NAME_CHANGE_IN_PROCESS', 'NAME_CORRECTION', 'NAME_CORRECTION_IN_PROCESS', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'DISBURSEMENT_SUBMITTED', 'DISBURSEMENT_REJECTED', 'DISBURSEMENT_DONE', 'SUBSIDY_DONE', 'DCR_DONE', 'NET_METERING_IN_PROCESS', 'NET_METERING_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED', 'INSPECTION_DONE', 'GENERATION_METER_ON'] } };
+  if (role === 'BE') return { $and: [{ $or: [{ assignedBE: new Types.ObjectId(userId) }, { bankAssignee: new Types.ObjectId(userId), bankAssigneeRole: 'BE' }] }], status: { $in: ['BANK_LOAN_DONE_WITH_NAME_CORRECTION', 'CORRECTION_DOCUMENT_REQUIRED', 'CORRECTION_DOCUMENT_PROVIDED', 'NAME_CHANGE', 'NAME_DOCUMENT_SUBMITTED_TO_DISCOM', 'NAME_DOCUMENT_REQUIRED', 'NAME_DOCUMENT_PROVIDED', 'NAME_CHANGE_IN_PROCESS', 'NAME_CORRECTION', 'NAME_CORRECTION_IN_PROCESS', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'DISBURSEMENT_SUBMITTED', 'DISBURSEMENT_REJECTED', 'DISBURSEMENT_DONE', 'SUBSIDY_DONE', 'DCR_DONE', 'NET_METERING_IN_PROCESS', 'NET_METERING_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED', 'INSPECTION_DONE', 'GENERATION_METER_ON'] } };
   if (role === 'OE') return { assignedOE: userId, status: { $in: ['MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'INSTALLATION_DONE'] } };
   if (role === 'VDR') return { assignedVendor: userId, status: { $in: ['SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE', 'MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'INSTALLATION_DONE', 'DCR_DONE'] } };
   const stages: Partial<Record<ProcessRole, ProcessStatus[]>> = {
@@ -39,6 +40,9 @@ export function overviewCaseStages(role: ProcessRole, userId: string): ProcessSt
 
 type Reference = { toString(): string } | null | undefined;
 export interface Assignments {
+  status?: string;
+  bankAssignee?: Reference;
+  bankAssigneeRole?: string | null | undefined;
   assignedAE?: Reference;
   assignedCP?: Reference;
   assignedRM?: Reference;
@@ -49,6 +53,9 @@ export interface Assignments {
 
 /** Executives and vendors may act only on their own assignments. */
 export function isAssigned(role: ProcessRole, userId: string, item: Assignments): boolean {
+  if ((role === 'CP' || role === 'BE') && ['BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status || '')) {
+    return item.bankAssigneeRole === role && item.bankAssignee?.toString() === userId;
+  }
   const field = role === 'CP' ? 'assignedCP' : role === 'RM' ? 'assignedRM' : role === 'AE' ? 'assignedAE' : role === 'BE' ? 'assignedBE' : role === 'OE' ? 'assignedOE' : role === 'VDR' ? 'assignedVendor' : null;
   return field === null || item[field]?.toString() === userId;
 }

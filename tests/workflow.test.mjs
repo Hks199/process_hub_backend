@@ -90,9 +90,10 @@ test('case pagination cursors round-trip and reject malformed values', () => {
 });
 
 test('case visibility restricts executives to their own assignments and relevant stages', () => {
-  assert.deepEqual(caseVisibility('AE', 'user-1'), { assignedAE: 'user-1' });
-  const bankScope = caseVisibility('BE', 'user-2');
-  assert.equal(bankScope.assignedBE, 'user-2');
+  assert.deepEqual(caseVisibility('AE', 'aaaaaaaaaaaaaaaaaaaaaaaa'), { assignedAE: 'aaaaaaaaaaaaaaaaaaaaaaaa' });
+  const bankScope = caseVisibility('BE', 'bbbbbbbbbbbbbbbbbbbbbbbb');
+  assert.equal(String(bankScope.$and[0].$or[0].assignedBE), 'bbbbbbbbbbbbbbbbbbbbbbbb');
+  assert.equal(String(bankScope.$and[0].$or[1].bankAssignee), 'bbbbbbbbbbbbbbbbbbbbbbbb');
   assert.ok(bankScope.status.$in.includes('BANK_LOAN'));
   assert.ok(!bankScope.status.$in.includes('ADMIN_REVIEW'));
   assert.deepEqual(caseVisibility('MD', 'user-3'), {});
@@ -101,39 +102,39 @@ test('case visibility restricts executives to their own assignments and relevant
 
 test('visible stages follow role-based case visibility', () => {
   for (const role of ['BE', 'OH', 'OE', 'VDR']) {
-    const scope = caseVisibility(role, 'user-1');
-    assert.deepEqual(visibleCaseStages(role, 'user-1').slice().sort(), scope.status.$in.filter(stage => !['BANK_LOAN', 'SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(stage)).slice().sort());
+    const scope = caseVisibility(role, 'aaaaaaaaaaaaaaaaaaaaaaaa');
+    assert.deepEqual(visibleCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').slice().sort(), scope.status.$in.filter(stage => !['BANK_LOAN', 'SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(stage)).slice().sort());
   }
-  assert.ok(visibleCaseStages('AE', 'user-1').includes('INSTALLATION_DONE'));
-  assert.ok(visibleCaseStages('MD', 'user-1').includes('ADMIN_REVIEW'));
-  assert.deepEqual(visibleCaseStages('BH', 'user-1'), visibleCaseStages('MD', 'user-1'));
-  assert.deepEqual(caseReadVisibility('BH', 'user-1'), {});
-  assert.ok(!caseVisibility('BH', 'user-1').status.$in.includes('INSTALLATION_DONE'));
-  assert.deepEqual(caseReadVisibility('BE', 'user-1'), caseVisibility('BE', 'user-1'));
-  assert.ok(!visibleCaseStages('OH', 'user-1').includes('BANK_LOAN_DONE'));
-  assert.ok(!visibleCaseStages('BE', 'user-1').includes('INSTALLATION_DONE'));
+  assert.ok(visibleCaseStages('AE', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('INSTALLATION_DONE'));
+  assert.ok(visibleCaseStages('MD', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('ADMIN_REVIEW'));
+  assert.deepEqual(visibleCaseStages('BH', 'aaaaaaaaaaaaaaaaaaaaaaaa'), visibleCaseStages('MD', 'aaaaaaaaaaaaaaaaaaaaaaaa'));
+  assert.deepEqual(caseReadVisibility('BH', 'aaaaaaaaaaaaaaaaaaaaaaaa'), {});
+  assert.ok(!caseVisibility('BH', 'aaaaaaaaaaaaaaaaaaaaaaaa').status.$in.includes('INSTALLATION_DONE'));
+  assert.deepEqual(caseReadVisibility('BE', 'aaaaaaaaaaaaaaaaaaaaaaaa'), caseVisibility('BE', 'aaaaaaaaaaaaaaaaaaaaaaaa'));
+  assert.ok(!visibleCaseStages('OH', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('BANK_LOAN_DONE'));
+  assert.ok(!visibleCaseStages('BE', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('INSTALLATION_DONE'));
 });
 
 test('workflow overview stages follow role responsibilities while preserving case visibility', () => {
-  for (const role of ['MD', 'PC']) assert.deepEqual(overviewCaseStages(role, 'user'), visibleCaseStages(role, 'user'));
-  assert.ok(overviewCaseStages('AH', 'user').includes('ADMIN_REVIEW'));
-  assert.ok(!overviewCaseStages('AH', 'user').includes('MATERIAL_DISPATCHED'));
-  assert.ok(overviewCaseStages('AE', 'user').includes('NAME_MODIFICATION_DONE'));
+  for (const role of ['MD', 'PC']) assert.deepEqual(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa'), visibleCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa'));
+  assert.ok(overviewCaseStages('AH', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('ADMIN_REVIEW'));
+  assert.ok(!overviewCaseStages('AH', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('MATERIAL_DISPATCHED'));
+  assert.ok(overviewCaseStages('AE', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('NAME_MODIFICATION_DONE'));
   for (const role of ['AH', 'AE']) {
-    assert.ok(overviewCaseStages(role, 'user').includes('BANK_LOAN_DONE'));
+    assert.ok(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('BANK_LOAN_DONE'));
     assert.deepEqual(availableTransitions('CUSTOMER_VERIFICATION_DONE', role, true, false), ['LOGIN_DONE']);
     assert.deepEqual(availableTransitions('LOGIN_DONE', role, true, false), ['BANK_LOAN_DONE', 'NAME_CHANGE', 'BANK_LOAN_DONE_WITH_NAME_CORRECTION']);
   }
-  assert.ok(!overviewCaseStages('AE', 'user').includes('DCR_DONE'));
-  assert.deepEqual(overviewCaseStages('BH', 'user'), overviewCaseStages('DISCOM', 'user'));
-  assert.ok(overviewCaseStages('BH', 'user').includes('NAME_CORRECTION'));
-  assert.ok(overviewCaseStages('BH', 'user').includes('DISBURSEMENT_SUBMITTED'));
-  assert.ok(!overviewCaseStages('BH', 'user').includes('ADMIN_REVIEW'));
-  assert.ok(overviewCaseStages('BE', 'user').includes('NAME_CORRECTION_IN_PROCESS'));
-  assert.ok(overviewCaseStages('BE', 'user').includes('DCR_DONE'));
+  assert.ok(!overviewCaseStages('AE', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('DCR_DONE'));
+  assert.deepEqual(overviewCaseStages('BH', 'aaaaaaaaaaaaaaaaaaaaaaaa'), overviewCaseStages('DISCOM', 'aaaaaaaaaaaaaaaaaaaaaaaa'));
+  assert.ok(overviewCaseStages('BH', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('NAME_CORRECTION'));
+  assert.ok(overviewCaseStages('BH', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('DISBURSEMENT_SUBMITTED'));
+  assert.ok(!overviewCaseStages('BH', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('ADMIN_REVIEW'));
+  assert.ok(overviewCaseStages('BE', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('NAME_CORRECTION_IN_PROCESS'));
+  assert.ok(overviewCaseStages('BE', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('DCR_DONE'));
   for (const role of ['AH', 'AE', 'BH', 'DISCOM', 'BE', 'OH', 'OE', 'VDR']) {
-    assert.ok(overviewCaseStages(role, 'user').every(stage => visibleCaseStages(role, 'user').includes(stage)));
-    assert.ok(overviewCaseStages(role, 'user').length > 0);
+    assert.ok(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').every(stage => visibleCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').includes(stage)));
+    assert.ok(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').length > 0);
   }
 });
 
@@ -214,7 +215,8 @@ test('bank submission requires a UTR and valid amounts; BH verifies', () => {
   assert.doesNotThrow(() => validateTransition({ from: 'BANK_LOAN_DONE', to: 'DOCUMENT_SUBMITTED_TO_BANK', role: 'BE', assigned: true, remark: 'Sent' }));
   assert.throws(() => validateTransition(submission));
   assert.throws(() => validateTransition({ ...submission, utr: 'UTR-1', loanAmount: 100, disbursementAmount: 101 }));
-  assert.doesNotThrow(() => validateTransition({ ...submission, utr: 'UTR-1', loanAmount: 100, disbursementAmount: 50 }));
+  assert.throws(() => validateTransition({ ...submission, utr: 'UTR-1', loanAmount: 100, disbursementAmount: 50 }), /remark/i);
+  assert.doesNotThrow(() => validateTransition({ ...submission, utr: 'UTR-1', loanAmount: 100, disbursementAmount: 50, remark: 'Payment submitted' }));
   assert.throws(() => validateTransition({ from: 'DISBURSEMENT_SUBMITTED', to: 'DISBURSEMENT_DONE', role: 'BE', assigned: true }));
   assert.doesNotThrow(() => validateTransition({ from: 'DISBURSEMENT_SUBMITTED', to: 'DISBURSEMENT_DONE', role: 'BH', assigned: true }));
 });
@@ -250,7 +252,7 @@ test('bank rejection requires a reason and returns the payment for resubmission'
   const rejection = { from: 'DISBURSEMENT_SUBMITTED', to: 'DISBURSEMENT_REJECTED', role: 'BH', assigned: true };
   assert.throws(() => validateTransition(rejection));
   assert.doesNotThrow(() => validateTransition({ ...rejection, remark: 'Incorrect UTR' }));
-  assert.doesNotThrow(() => validateTransition({ from: 'DISBURSEMENT_REJECTED', to: 'DISBURSEMENT_SUBMITTED', role: 'BE', assigned: true, utr: 'UTR-1', loanAmount: 100, disbursementAmount: 50 }));
+  assert.doesNotThrow(() => validateTransition({ from: 'DISBURSEMENT_REJECTED', to: 'DISBURSEMENT_SUBMITTED', role: 'BE', assigned: true, utr: 'UTR-1', loanAmount: 100, disbursementAmount: 50, remark: 'Resubmitted' }));
 });
 
 test('historical subsidy cases cannot enter the removed workflow', () => {

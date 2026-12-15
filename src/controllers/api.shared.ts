@@ -45,10 +45,12 @@ export async function getCase(req: Request) {
 
 export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Actor) {
   const result = item.toObject();
+  result.__v ??= 0;
   delete (result as { documents?: unknown }).documents;
   delete (result as { pendingUploads?: unknown }).pendingUploads;
   delete (result as { notifications?: unknown }).notifications;
   if (!['MD', 'PC', 'AH', 'AE', 'BH', 'ABDH', 'DISCOM', 'BE', 'CP'].includes(user.role)) delete (result as { bankApprovalChecklist?: unknown }).bankApprovalChecklist;
+  if (!['MD', 'PC', 'AH', 'AE', 'BH', 'ABDH', 'DISCOM', 'BE', 'CP'].includes(user.role)) delete (result as { vendorQuotationReview?: unknown }).vendorQuotationReview;
   if (user.role === 'VDR' && result.dispatchReview) delete (result.dispatchReview as { conversationNotes?: string }).conversationNotes;
   // Bank and admin executives do not need installation photographs or DCR files.
   if (!['MD', 'PC', 'AH', 'OH', 'AOH', 'OE', 'VDR', 'DISCOM', 'BH', 'ABDH'].includes(user.role)) result.attachments.splice(0);
@@ -61,6 +63,7 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
   for (const entry of result.history) {
     if (!['MD', 'PC', 'AH', 'AE', 'BH', 'ABDH', 'DISCOM', 'BE', 'CP'].includes(user.role)) {
       if (entry.kind === 'REVIEW' && entry.remark === 'Approval PDF checklist reviewed') delete entry.after;
+      if (entry.kind === 'REVIEW' && entry.remark?.startsWith('Vendor quotation ')) { delete entry.after; delete entry.remark; }
       if (entry.toStatus === 'BANK_LOAN_DONE' && entry.after && typeof entry.after === 'object') { delete (entry.after as Record<string, unknown>).bankPdfChecklist; delete (entry.after as Record<string, unknown>).checklistDocument; }
     }
     delete (entry as { idempotencyKeyHash?: string }).idempotencyKeyHash;
@@ -156,8 +159,17 @@ export function notifyTransition(item: Awaited<ReturnType<typeof getCase>>, stat
     const message = 'Disbursement verified and marked done';
     notifyCase(item, message, 'OH');
     item.notifications.push({ targetRole: 'ACCOUNTANT', message, createdAt: new Date(), readBy: [] });
-    const recipients = new Set([item.assignedCP, item.assignedBE, item.selectedVendor ?? item.assignedVendor].filter((value): value is Types.ObjectId => !!value).map(value => value.toString()));
+    const recipients = new Set([item.assignedCP, item.bankAssignee, item.selectedVendor ?? item.assignedVendor].filter((value): value is Types.ObjectId => !!value).map(value => value.toString()));
     for (const recipient of recipients) item.notifications.push({ targetUser: new Types.ObjectId(recipient), message, createdAt: new Date(), readBy: [] });
+    if (item.notifications.length > 300) item.set('notifications', item.notifications.slice(-300));
+    return;
+  }
+  if (status === 'SEND_TO_VENDOR') {
+    const message = 'Your application is being processed for dispatch';
+    notifyCase(item, message);
+    const recipients = new Set([item.assignedVendor, item.assignedCP, item.assignedRM].filter((value): value is Types.ObjectId => !!value).map(value => value.toString()));
+    for (const recipient of recipients) item.notifications.push({ targetUser: new Types.ObjectId(recipient), message, createdAt: new Date(), readBy: [] });
+    if (item.customerSource === 'PROCESS') item.notifications.push({ targetCustomer: item.customer, message, createdAt: new Date(), readBy: [] });
     if (item.notifications.length > 300) item.set('notifications', item.notifications.slice(-300));
     return;
   }
@@ -166,11 +178,10 @@ export function notifyTransition(item: Awaited<ReturnType<typeof getCase>>, stat
     MATERIAL_NOT_AVAILABLE: 'OH', MATERIAL_DISPATCHED: 'OH', INSTALLATION_HOLD: 'OH', INSTALLATION_IN_PROCESS: 'OH', INSTALLATION_DONE: 'OH', DCR_DONE: 'DISCOM',
     GENERATION_METER_SENT_TO_OH: 'OH', GENERATION_METER_INSTALLED: 'DISCOM', GENERATION_METER_ON: 'AH', SUBSIDY_DONE: 'BH'
   };
-  const targetUser = status === 'DISBURSEMENT_REJECTED' ? item.assignedBE : ['NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'GENERATION_METER_ON'].includes(status) ? item.assignedAE :
-    status === 'SEND_TO_VENDOR' || status === 'INSTALLATION_DONE' ? item.assignedVendor : undefined;
+  const targetUser = status === 'DISBURSEMENT_REJECTED' ? item.bankAssignee : ['NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'GENERATION_METER_ON'].includes(status) ? item.assignedAE :
+    status === 'INSTALLATION_DONE' ? item.assignedVendor : undefined;
   if (status === 'SUBSIDY_DONE' && (item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0)) <= verifiedPaise(item.disbursements)) delete roleTargets.SUBSIDY_DONE;
   if (status === 'DISBURSEMENT_DONE' && item.status === 'SUBSIDY_DONE') delete roleTargets.DISBURSEMENT_DONE;
-  if (status === 'DISBURSEMENT_REJECTED' && item.assignedCP) item.notifications.push({ targetUser: item.assignedCP, message: `Disbursement rejected: ${remark ?? ''}`.slice(0, 160), createdAt: new Date(), readBy: [] });
   notifyCase(item, `Case status: ${status === 'BANK_LOAN_DONE' ? 'bank loan online done' : status.replaceAll('_', ' ').toLowerCase()}`, roleTargets[status], targetUser ?? undefined);
 }
 
@@ -201,7 +212,9 @@ export async function populateCustomers<T extends { customerSource?: string | nu
 export async function availableCaseActions(item: Awaited<ReturnType<typeof getCase>>, user: Actor) {
   const outstanding = (item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0)) > verifiedPaise(item.disbursements);
   const actions = (item.status === 'CUSTOMER_VERIFICATION_DONE' && (!item.assignedAE || !item.adminReview?.customerVerified) ? [] : availableTransitions(item.status as ProcessStatus, user.role, isAssigned(user.role, user.id, item), outstanding)).filter(to => to !== 'SEND_TO_VENDOR' || (item.dispatchReview?.customerVerified === 'YES' && item.dispatchReview?.vendorVerified === 'YES'));
-  return { caseId: item.id, status: item.status, version: item.__v ?? 0, availableTransitions: actions, currentDepartments: currentDepartments(item.status as ProcessStatus, outstanding), responsibleRoles: currentResponsibleRoles(item.status as ProcessStatus, outstanding) };
+  const bankStage = ['BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status);
+  const assignmentIssue = bankStage && ['CP', 'BE'].includes(user.role) && !isAssigned(user.role, user.id, item) ? (!item.bankAssignee ? 'BANK_ASSIGNMENT_REQUIRED' : 'BANK_ASSIGNED_TO_OTHER') : undefined;
+  return { caseId: item.id, status: item.status, version: item.__v ?? 0, availableTransitions: actions, ...(assignmentIssue ? { assignmentIssue } : {}), currentDepartments: currentDepartments(item.status as ProcessStatus, outstanding), responsibleRoles: currentResponsibleRoles(item.status as ProcessStatus, outstanding) };
 }
 
 export async function getCustomerCase(req: Request) {
@@ -238,3 +251,9 @@ export function bankApprovalVerified(item: Awaited<ReturnType<typeof getCase>>):
   const doc = item.documents.find(d => d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && ['CLEAN', 'NOT_SCANNED'].includes(d.scanStatus ?? '') && d.key);
   return !!doc && item.bankApprovalReview?.decision === 'VERIFIED' && item.bankApprovalReview.document?.toString() === doc._id.toString() && !!item.bankApprovalReview.reviewedBy;
 }
+
+export function vendorQuotationVerified(item: Awaited<ReturnType<typeof getCase>>): boolean {
+  const doc = item.documents.find(d => d.documentType === 'VENDOR_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && ['CLEAN', 'NOT_SCANNED'].includes(d.scanStatus ?? '') && d.key);
+  return !!doc && item.vendorQuotationReview?.decision === 'VERIFIED' && item.vendorQuotationReview.document?.toString() === doc._id.toString() && !!item.vendorQuotationReview.reviewedBy;
+}
+

@@ -71,6 +71,7 @@
   "POST /api/cases/:id/review",
   "POST /api/cases/:id/transition",
   "POST /api/cases/:id/uploads",
+  "POST /api/customer-portal/notifications/:notificationId/read",
   "POST /api/customers/:customerId/workflow/transition",
   "POST /api/imports/customers/confirm",
   "POST /api/imports/customers/preview",

@@ -20,6 +20,8 @@ const processCaseSchema = new Schema({
   assignedRM: { type: Schema.Types.ObjectId, ref: 'ProcessUser', index: true },
   assignedABDH: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   assignedBE: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
+  bankAssignee: { type: Schema.Types.ObjectId, ref: 'ProcessUser', index: true },
+  bankAssigneeRole: { type: String, enum: ['CP', 'BE'] },
   assignedAOH: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   assignedOE: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   selectedVendor: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
@@ -33,6 +35,7 @@ const processCaseSchema = new Schema({
   adminReview: { customerVerified: { type: Boolean, default: false }, documentReviews: [{ document: { type: Schema.Types.ObjectId, ref: 'CustomerDocument', required: true }, decision: { type: String, enum: ['VERIFIED', 'REJECTED'], required: true }, remark: String, reviewedBy: { type: Schema.Types.ObjectId, ref: 'ProcessUser', required: true }, reviewedAt: { type: Date, default: Date.now } }] },
   bankApprovalChecklist: { document: { type: Schema.Types.ObjectId }, checked: [{ type: String }], includesOdisha: Boolean, reviewedBy: { type: Schema.Types.ObjectId, ref: 'ProcessUser' }, reviewedAt: Date },
   bankApprovalReview: { document: { type: Schema.Types.ObjectId }, decision: { type: String, enum: ['VERIFIED', 'REJECTED'] }, reviewedBy: { type: Schema.Types.ObjectId, ref: 'ProcessUser' }, reviewedAt: Date, remark: String },
+  vendorQuotationReview: { document: { type: Schema.Types.ObjectId }, decision: { type: String, enum: ['VERIFIED', 'REJECTED'] }, reviewedBy: { type: Schema.Types.ObjectId, ref: 'ProcessUser' }, reviewedAt: Date, remark: String },
   bankProgress: { status: { type: String, enum: BANK_PROGRESS, default: 'NOT_STARTED' }, bankName: { type: String, maxlength: 120 }, ifscCode: { type: String, maxlength: 11 }, branch: { type: String, maxlength: 120 }, loanReference: { type: String, maxlength: 100 }, expectedDisbursementDate: Date },
   followUps: [{ kind: { type: String, enum: ['ADMIN', 'BANK'], required: true }, note: { type: String, required: true, maxlength: 1000 }, dueAt: { type: Date, required: true }, status: { type: String, enum: ['OPEN', 'COMPLETED'], default: 'OPEN', required: true }, overdueNotifiedAt: Date, createdBy: { type: Schema.Types.ObjectId, ref: 'ProcessUser', required: true }, createdAt: { type: Date, default: Date.now }, completedBy: { type: Schema.Types.ObjectId, ref: 'ProcessUser' }, completedAt: Date }],
   loanAmount: { type: Number, min: 0 },
@@ -46,6 +49,7 @@ const processCaseSchema = new Schema({
   notifications: [{
     targetRole: { type: String, enum: ['MD', 'PC', 'AH', 'AE', 'BH', 'ABDH', 'BE', 'OH', 'AOH', 'OE', 'VDR', 'DISCOM', 'ACCOUNTANT'] },
     targetUser: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
+    targetCustomer: { type: Schema.Types.ObjectId, ref: 'ProcessCustomer' },
     message: { type: String, required: true, maxlength: 160 },
     createdAt: { type: Date, required: true, default: Date.now },
     readBy: [{ type: Schema.Types.ObjectId, ref: 'ProcessUser' }]
