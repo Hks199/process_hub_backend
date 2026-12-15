@@ -27,6 +27,15 @@ test('installation uploads reject files that do not match their declared type', 
   assert.equal(matchesFileSignature(Buffer.from('not an image'), 'image/png'), false);
 });
 
+test('only Operation Head can process dispatch', () => {
+  for (const role of ['AOH', 'MD', 'PC']) {
+    assert.ok(!availableTransitions('DISBURSEMENT_DONE', role, true, false).includes('SEND_TO_VENDOR'));
+    assert.throws(() => validateTransition({from:'DISBURSEMENT_DONE',to:'SEND_TO_VENDOR',role,assigned:true}));
+  }
+  assert.ok(availableTransitions('DISBURSEMENT_DONE', 'OH', true, false).includes('SEND_TO_VENDOR'));
+  assert.doesNotThrow(() => validateTransition({from:'DISBURSEMENT_DONE',to:'SEND_TO_VENDOR',role:'OH',assigned:true}));
+});
+
 test('installation hold requires a reason', () => {
   const hold = { from: 'INSTALLATION_IN_PROCESS', to: 'INSTALLATION_HOLD', role: 'OE', assigned: true };
   assert.throws(() => validateTransition(hold), /hold reason/i);
@@ -103,7 +112,7 @@ test('case visibility restricts executives to their own assignments and relevant
 test('visible stages follow role-based case visibility', () => {
   for (const role of ['BE', 'OH', 'OE', 'VDR']) {
     const scope = caseVisibility(role, 'aaaaaaaaaaaaaaaaaaaaaaaa');
-    assert.deepEqual(visibleCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').slice().sort(), scope.status.$in.filter(stage => !['BANK_LOAN', 'SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(stage)).slice().sort());
+    assert.deepEqual(visibleCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').slice().sort(), scope.status.$in.filter(stage => !['BANK_LOAN', 'MATERIAL_NOT_AVAILABLE', 'SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(stage)).slice().sort());
   }
   assert.ok(visibleCaseStages('AE', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('INSTALLATION_DONE'));
   assert.ok(visibleCaseStages('MD', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('ADMIN_REVIEW'));
@@ -129,9 +138,11 @@ test('workflow overview stages follow role responsibilities while preserving cas
   assert.deepEqual(overviewCaseStages('BH', 'aaaaaaaaaaaaaaaaaaaaaaaa'), overviewCaseStages('DISCOM', 'aaaaaaaaaaaaaaaaaaaaaaaa'));
   assert.ok(overviewCaseStages('BH', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('NAME_CORRECTION'));
   assert.ok(overviewCaseStages('BH', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('DISBURSEMENT_SUBMITTED'));
+  for (const role of ['BH', 'ABDH', 'CP', 'BE', 'VDR']) assert.ok(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('DISBURSEMENT_DONE'), role);
   assert.ok(!overviewCaseStages('BH', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('ADMIN_REVIEW'));
   assert.ok(overviewCaseStages('BE', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('NAME_CORRECTION_IN_PROCESS'));
   assert.ok(overviewCaseStages('BE', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('DCR_DONE'));
+  for (const role of ['OH', 'AOH']) assert.ok(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('SEND_TO_VENDOR'), role);
   for (const role of ['AH', 'AE', 'BH', 'DISCOM', 'BE', 'OH', 'OE', 'VDR']) {
     assert.ok(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').every(stage => visibleCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').includes(stage)));
     assert.ok(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').length > 0);
@@ -246,6 +257,9 @@ test('installation and DCR require attachments and material shortage requires a 
   assert.throws(() => validateTransition({ from: 'INSTALLATION_IN_PROCESS', to: 'INSTALLATION_DONE', role: 'OE', assigned: true, minimumInstallationPhotos: 25, attachmentKeys: Array.from({ length: 20 }, (_, i) => `photo-${i}`) }));
   assert.throws(() => validateTransition({ from: 'INSTALLATION_DONE', to: 'DCR_DONE', role: 'VDR', assigned: true }));
   assert.throws(() => validateTransition({ from: 'SEND_TO_VENDOR', to: 'MATERIAL_NOT_AVAILABLE', role: 'VDR', assigned: true }));
+  assert.throws(() => validateTransition({ from: 'SEND_TO_VENDOR', to: 'MATERIAL_NOT_AVAILABLE', role: 'VDR', assigned: true, remark: 'No stock' }));
+  assert.ok(!visibleCaseStages('VDR', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('MATERIAL_NOT_AVAILABLE'));
+  assert.doesNotThrow(() => validateTransition({ from: 'MATERIAL_NOT_AVAILABLE', to: 'MATERIAL_DISPATCHED', role: 'VDR', assigned: true }));
 });
 
 test('bank rejection requires a reason and returns the payment for resubmission', () => {

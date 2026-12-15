@@ -38,7 +38,6 @@ const rules: Rule[] = [
   { from: ['DISBURSEMENT_SUBMITTED'], to: 'DISBURSEMENT_DONE', roles: ['BH', 'DISCOM'] },
   { from: ['DISBURSEMENT_SUBMITTED'], to: 'DISBURSEMENT_REJECTED', roles: ['BH', 'DISCOM'] },
   { from: ['DISBURSEMENT_DONE'], to: 'SEND_TO_VENDOR', roles: ['OH'] },
-  { from: ['SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'], to: 'MATERIAL_NOT_AVAILABLE', roles: ['VDR'] },
   { from: ['SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'], to: 'MATERIAL_DISPATCHED', roles: ['VDR'] },
   { from: ['MATERIAL_DISPATCHED', 'INSTALLATION_IN_PROCESS'], to: 'INSTALLATION_HOLD', roles: ['OE', 'OH'] },
   { from: ['MATERIAL_DISPATCHED', 'INSTALLATION_HOLD'], to: 'INSTALLATION_IN_PROCESS', roles: ['OE', 'OH'] },
@@ -69,11 +68,12 @@ export interface TransitionInput {
 export function availableTransitions(from: ProcessStatus, role: ProcessRole, assigned: boolean, hasOutstandingLoan: boolean): ProcessStatus[] {
   if (['AE', 'BE', 'OE', 'VDR', 'CP'].includes(role) && !assigned) return [];
   if (from === 'SUBSIDY_DONE' && !hasOutstandingLoan) return [];
-  return [...new Set(rules.filter(rule => rule.from.includes(from) && (rule.roles.includes(role === 'ABDH' ? 'BH' : role === 'AOH' ? 'OH' : role) || role === 'MD' || role === 'PC')).map(rule => rule.to))];
+  return [...new Set(rules.filter(rule => (rule.to !== 'SEND_TO_VENDOR' || role === 'OH') && rule.from.includes(from) && (rule.roles.includes(role === 'ABDH' ? 'BH' : role === 'AOH' ? 'OH' : role) || role === 'MD' || role === 'PC')).map(rule => rule.to))];
 }
 
 /** This validates the transition only. Callers must authenticate and authorize access to the case. */
 export function validateTransition(input: TransitionInput): void {
+  if (input.to === 'SEND_TO_VENDOR' && input.role !== 'OH') throw new Error('Only the Operation Head can process dispatch');
   const rule = rules.find(item => item.to === input.to && item.from.includes(input.from));
   if (!rule || (!rule.roles.includes(input.role === 'ABDH' ? 'BH' : input.role === 'AOH' ? 'OH' : input.role) && input.role !== 'MD' && input.role !== 'PC')) {
     throw new Error('Transition is not permitted for this role or status');
@@ -93,7 +93,6 @@ export function validateTransition(input: TransitionInput): void {
   if (((input.from === 'NAME_MODIFICATION_DONE' && input.to === 'NAME_CHANGE') || (input.from === 'NAME_CORRECTION_DONE' && input.to === 'NAME_CORRECTION')) && !input.remark?.trim()) throw new Error('A remark is required when returning a name request');
   if (['NAME_CHANGE_IN_PROCESS', 'NAME_DOCUMENT_REQUIRED', 'CORRECTION_DOCUMENT_REQUIRED'].includes(input.to) && !input.remark?.trim()) throw new Error('A remark is required for this name change stage');
   if (['DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'DISBURSEMENT_SUBMITTED'].includes(input.to) && !input.remark?.trim()) throw new Error('A remark is required for this bank stage');
-  if (input.to === 'MATERIAL_NOT_AVAILABLE' && !input.remark?.trim()) throw new Error('A dispatch remark is required');
   if (input.to === 'INSTALLATION_HOLD' && !input.remark?.trim()) throw new Error('A hold reason is required');
   if (input.to === 'DISBURSEMENT_REJECTED' && !input.remark?.trim()) throw new Error('A rejection reason is required');
   const photoMinimum = input.minimumInstallationPhotos ?? 20;

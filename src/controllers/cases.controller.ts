@@ -13,7 +13,7 @@ import { ProcessCaseModel } from '../process/process-case.model.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
 import { type ProcessRole } from '../process/roles.js';
 import { availableTransitions,type ProcessStatus } from '../process/workflow.js';
-import { actor,bankApprovalVerified,vendorQuotationVerified,caseResponse,dateOnly,documentReadiness,fail,getCase,id,notifyCase,populateCustomers,requireRole,resolveActivityNames,text } from './api.shared.js';
+import { actor,assistantDispatchReviewReady,bankApprovalVerified,vendorQuotationVerified,currentDisbursementProof,disbursementProofVerified,caseResponse,dateOnly,documentReadiness,fail,getCase,id,notifyCase,populateCustomers,requireRole,resolveActivityNames,text } from './api.shared.js';
 
 export const getApiCases: RequestHandler = async (req, res) => {
   const rows = await ProcessCaseModel.find(caseReadVisibility(actor(req).role, actor(req).id)).select(actor(req).role === 'VDR' ? 'customer customerSource status updatedAt assignedAE' : 'customer customerSource status subsidy.status updatedAt assignedAE').sort({ updatedAt: -1 }).limit(200).lean();
@@ -146,7 +146,7 @@ export const getApiCasesByid: RequestHandler = async (req, res) => {
   await item.populate('history.actor', 'name role');
   if (['MD', 'PC', 'BH', 'ABDH', 'DISCOM', 'BE', 'VDR', 'ACCOUNTANT'].includes(user.role)) await item.populate(['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: path === 'selectedVendor' && ['OH', 'AOH', 'MD', 'PC'].includes(user.role) ? 'name role mobile' : 'name role' })));
   const result = await resolveActivityNames(caseResponse(item, user));
-  res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: (item.status === 'CUSTOMER_VERIFICATION_DONE' && (!item.assignedAE || !item.adminReview?.customerVerified) ? [] : availableTransitions(item.status as ProcessStatus, user.role, assigned, outstanding)).filter(to => to !== 'SEND_TO_VENDOR' || (item.dispatchReview?.customerVerified === 'YES' && item.dispatchReview?.vendorVerified === 'YES')) });
+  res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: (item.status === 'CUSTOMER_VERIFICATION_DONE' && (!item.assignedAE || !item.adminReview?.customerVerified) ? [] : availableTransitions(item.status as ProcessStatus, user.role, assigned, outstanding)).filter(to => (to !== 'SEND_TO_VENDOR' || assistantDispatchReviewReady(item)) && (to !== 'DISBURSEMENT_DONE' || disbursementProofVerified(item))) });
 };
 
 export const putApiCasesByidBankChecklist: RequestHandler = async (req, res) => {
@@ -172,6 +172,16 @@ export const postApiCasesByidReview: RequestHandler = async (req, res) => {
   const reviewer = actor(req); requireRole(reviewer, 'MD', 'PC', 'AH', 'BH'); const item = await getCase(req);
   const documentId = req.body?.documentId ? id(req.body.documentId) : undefined;
   if (reviewer.role === 'BH' || reviewer.role === 'ABDH' || reviewer.role === 'DISCOM') {
+    if (documentId && item.status === 'DISBURSEMENT_SUBMITTED') {
+      const proof = currentDisbursementProof(item);
+      if (!proof || proof._id.toString() !== documentId) fail(404, 'Current disbursement proof not found');
+      const decision = text(req.body?.decision, 20);
+      if (!['VERIFIED', 'REJECTED'].includes(decision)) fail(400, 'Choose VERIFIED or REJECTED');
+      const review = { document: proof._id, decision: decision as 'VERIFIED' | 'REJECTED', remark: text(req.body?.remark, 1000), reviewedBy: new Types.ObjectId(reviewer.id), reviewedAt: new Date() };
+      item.set('disbursementProofReview', review);
+      item.history.push({ kind: 'REVIEW', actor: new Types.ObjectId(reviewer.id), actorName: reviewer.name, actorRole: reviewer.role, at: new Date(), remark: `Disbursement proof ${decision.toLowerCase()}`, after: { decision, remark: review.remark, documentId: proof._id.toString() } });
+      await item.save(); return res.json(caseResponse(item, reviewer));
+    }
     if (!documentId || item.status !== 'BANK_LOAN_DONE') fail(400, 'Bank approval review is available at Bank Loan Online Done');
     const document = item.documents.find(d => d._id.toString() === documentId && ['DIGITAL_APPROVAL_LETTER_AND_QUOTATION', 'VENDOR_QUOTATION'].includes(d.documentType) && d.source === 'S3' && d.mimeType === 'application/pdf' && ['CLEAN', 'NOT_SCANNED'].includes(d.scanStatus ?? '') && d.key);
     if (!document) fail(404, 'Current approval letter or vendor quotation PDF not found');
@@ -185,7 +195,7 @@ export const postApiCasesByidReview: RequestHandler = async (req, res) => {
     await item.save(); return res.json(caseResponse(item, reviewer));
   }
   if (documentId) {
-    if (item.documents.some(d => d._id.toString() === documentId && ['DIGITAL_APPROVAL_LETTER_AND_QUOTATION', 'VENDOR_QUOTATION'].includes(d.documentType))) fail(403, 'The approval letter and vendor quotation must be reviewed by BDH or ABDH');
+    if (item.documents.some(d => d._id.toString() === documentId && ['DIGITAL_APPROVAL_LETTER_AND_QUOTATION', 'VENDOR_QUOTATION', 'DISBURSEMENT_PROOF'].includes(d.documentType))) fail(403, 'This document must be reviewed by BDH or ABDH');
     const decision = text(req.body?.decision, 20);
     if (!['VERIFIED', 'REJECTED'].includes(decision)) fail(400, 'Choose VERIFIED or REJECTED');
     if (!item.documents.some(d => d._id.toString() === documentId) && !(item.customerSource === 'MANAGEMENT' && await CustomerDocumentModel.exists({ _id: documentId, customer: item.customer }))) fail(404, 'Document not found');

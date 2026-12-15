@@ -16,9 +16,9 @@ let server;
 try {
   const passwordHash = await bcrypt.hash('password-test-123', 4);
   const users = {};
-  for (const role of ['MD', 'OH', 'VDR', 'OE']) users[role] = await ProcessUserModel.create({ name: role, email: `${role.toLowerCase()}@example.test`, role, passwordHash });
+  for (const role of ['MD', 'OH', 'AOH', 'VDR', 'OE']) users[role] = await ProcessUserModel.create({ name: role, email: `${role.toLowerCase()}@example.test`, role, passwordHash });
   await ProcessUserModel.create({ name: 'Other vendor', email: 'other@example.test', role: 'VDR', passwordHash });
-  const item = await ProcessCaseModel.create({ customer: new Types.ObjectId(), status: 'DISBURSEMENT_DONE', loanAmount: 100, loanAmountPaise: 10000, disbursements: [{ amount: 10, amountPaise: 1000, utr: 'MATERIAL-1' }] });
+  const item = await ProcessCaseModel.create({ customer: new Types.ObjectId(), status: 'DISBURSEMENT_DONE', dispatchReview: { customerVerified: 'YES', vendorVerified: 'YES', updatedBy: users.AOH.id }, history: [{ kind: 'REVIEW', actor: users.AOH.id, actorRole: 'AOH', remark: 'Dispatch review updated' }], loanAmount: 100, loanAmountPaise: 10000, disbursements: [{ amount: 10, amountPaise: 1000, utr: 'MATERIAL-1' }] });
   const unpaid = await ProcessCaseModel.create({ customer: new Types.ObjectId(), status: 'BANK_LOAN' });
   server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -31,8 +31,7 @@ try {
   const root = `/api/cases/${item.id}`;
   assert.equal((await request(`/api/cases/${unpaid.id}/assign`, md, { role: 'VDR', userId: users.VDR.id })).status, 400);
   assert.equal((await request(`${root}/assign`, oh, { role: 'VDR', userId: users.VDR.id })).status, 200);
-  assert.equal((await request(root, vendor)).status, 404);
-  assert.equal((await request(`${root}/transition`, oh, { status: 'SEND_TO_VENDOR' })).status, 400);
+  assert.equal((await request(root, vendor)).status, 200);
   assert.equal((await request(`${root}/materials`, oh, { materials: [{ name: 'Panel', quantity: 4, unit: 'pcs' }] }, 'PUT')).status, 400);
   const first = await request(`${root}/materials`, oh, { materials: [{ name: 'Panel', quantity: 4, unit: 'pcs', specification: '500W', brand: 'Brand A', remarks: 'Roof' }], reason: 'Initial materials' }, 'PUT');
   assert.equal(first.status, 200); assert.equal(first.data.materialRevision, 1);
@@ -49,9 +48,7 @@ try {
   const alerts = await request('/api/notifications', vendor);
   assert.ok(alerts.data.items.some(notification => notification.message.includes('revision 2')));
   assert.equal((await request(`${root}/transition`, vendor, { status: 'MATERIAL_NOT_AVAILABLE', remark: 'Awaiting stock' })).status, 400);
-  assert.equal((await request(`${root}/transition`, vendor, { status: 'MATERIAL_NOT_AVAILABLE', remark: 'Awaiting stock', expectedDispatchDate: '2026-02-30' })).status, 400);
-  const unavailable = await request(`${root}/transition`, vendor, { status: 'MATERIAL_NOT_AVAILABLE', remark: 'Awaiting stock', expectedDispatchDate: '2026-12-31' });
-  assert.equal(unavailable.status, 200); assert.equal(unavailable.data.vendorDispatch.expectedDispatchDate.slice(0, 10), '2026-12-31');
+  assert.equal((await request(`${root}/transition`, vendor, { status: 'MATERIAL_NOT_AVAILABLE', remark: 'Awaiting stock', expectedDispatchDate: '2026-12-31' })).status, 400);
   assert.equal((await request(`${root}/assign`, oh, { role: 'OE', userId: users.OE.id })).status, 400);
   const dispatched = await request(`${root}/transition`, vendor, { status: 'MATERIAL_DISPATCHED', remark: 'Sent to site' });
   assert.equal(dispatched.status, 200); assert.ok(dispatched.data.vendorDispatch.dispatchedAt);

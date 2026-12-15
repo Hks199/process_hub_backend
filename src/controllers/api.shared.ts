@@ -88,6 +88,12 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
       (result as typeof result & { financialSummary?: ReturnType<typeof loanSummary> }).financialSummary = loanSummary(sanctioned, paid, pending);
     }
     if (user.role === 'VDR') {
+      (result as typeof result & { vendorDisbursements?: { amountPaise: number; utr: string; disbursementDate?: Date; verifiedAt?: Date }[] }).vendorDisbursements = item.disbursements.filter(payment => !!payment.verifiedAt).map(payment => ({ amountPaise: payment.amountPaise ?? toPaise(payment.amount), utr: payment.utr, ...(payment.disbursementDate ? { disbursementDate: payment.disbursementDate } : {}), ...(payment.verifiedAt ? { verifiedAt: payment.verifiedAt } : {}) }));
+      delete (result as { loanAmount?: unknown }).loanAmount;
+      delete (result as { loanAmountPaise?: unknown }).loanAmountPaise;
+      delete (result as { bankApprovalReview?: unknown }).bankApprovalReview;
+      delete (result as { disbursementProofReview?: unknown }).disbursementProofReview;
+      result.history = result.history.filter(entry => !entry.remark?.startsWith('Disbursement proof ')) as typeof result.history;
       delete (result as { loginDetails?: unknown }).loginDetails;
       delete (result as { bankProgress?: unknown }).bankProgress;
       delete (result as { financialSummary?: unknown }).financialSummary;
@@ -209,9 +215,29 @@ export async function populateCustomers<T extends { customerSource?: string | nu
   ]);
 }
 
+/** Only the proof linked to the current pending submission is reviewable. */
+export function currentDisbursementProof(item: Awaited<ReturnType<typeof getCase>>) {
+  if (item.status !== 'DISBURSEMENT_SUBMITTED' || !item.pendingDisbursement) return undefined;
+  const submission = [...item.history].reverse().find(entry => entry.kind === 'STATUS' && entry.toStatus === 'DISBURSEMENT_SUBMITTED');
+  const proofId = (submission?.after as { proofDocumentId?: unknown } | undefined)?.proofDocumentId;
+  return typeof proofId === 'string' ? item.documents.find(document => document._id.toString() === proofId && document.documentType === 'DISBURSEMENT_PROOF' && document.source === 'S3' && !!document.key) : undefined;
+}
+export function disbursementProofVerified(item: Awaited<ReturnType<typeof getCase>>): boolean {
+  const proof = currentDisbursementProof(item);
+  return !!proof && item.disbursementProofReview?.document?.toString() === proof._id.toString() && item.disbursementProofReview.decision === 'VERIFIED' && !!item.disbursementProofReview.reviewedBy;
+}
+
+export function assistantDispatchReviewReady(item: Awaited<ReturnType<typeof getCase>>): boolean {
+  const review = item.dispatchReview;
+  if (review?.customerVerified !== 'YES' || review.vendorVerified !== 'YES' || !review.updatedBy) return false;
+  const lastReview = [...item.history].reverse().find(entry => entry.kind === 'REVIEW' && entry.remark === 'Dispatch review updated');
+  const actorId = (lastReview?.actor as { _id?: Types.ObjectId } | undefined)?._id ?? lastReview?.actor;
+  return lastReview?.actorRole === 'AOH' && actorId?.toString() === review.updatedBy.toString();
+}
+
 export async function availableCaseActions(item: Awaited<ReturnType<typeof getCase>>, user: Actor) {
   const outstanding = (item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0)) > verifiedPaise(item.disbursements);
-  const actions = (item.status === 'CUSTOMER_VERIFICATION_DONE' && (!item.assignedAE || !item.adminReview?.customerVerified) ? [] : availableTransitions(item.status as ProcessStatus, user.role, isAssigned(user.role, user.id, item), outstanding)).filter(to => to !== 'SEND_TO_VENDOR' || (item.dispatchReview?.customerVerified === 'YES' && item.dispatchReview?.vendorVerified === 'YES'));
+  const actions = (item.status === 'CUSTOMER_VERIFICATION_DONE' && (!item.assignedAE || !item.adminReview?.customerVerified) ? [] : availableTransitions(item.status as ProcessStatus, user.role, isAssigned(user.role, user.id, item), outstanding)).filter(to => (to !== 'SEND_TO_VENDOR' || assistantDispatchReviewReady(item)) && (to !== 'DISBURSEMENT_DONE' || disbursementProofVerified(item)));
   const bankStage = ['BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status);
   const assignmentIssue = bankStage && ['CP', 'BE'].includes(user.role) && !isAssigned(user.role, user.id, item) ? (!item.bankAssignee ? 'BANK_ASSIGNMENT_REQUIRED' : 'BANK_ASSIGNED_TO_OTHER') : undefined;
   return { caseId: item.id, status: item.status, version: item.__v ?? 0, availableTransitions: actions, ...(assignmentIssue ? { assignmentIssue } : {}), currentDepartments: currentDepartments(item.status as ProcessStatus, outstanding), responsibleRoles: currentResponsibleRoles(item.status as ProcessStatus, outstanding) };

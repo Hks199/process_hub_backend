@@ -14,7 +14,7 @@ import { ProcessSettingModel } from '../process/process-setting.model.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
 import { parseSubsidyDetails } from '../process/subsidy.js';
 import { STATUSES,validateTransition,type ProcessStatus } from '../process/workflow.js';
-import { actor,availableCaseActions,bankApprovalVerified,vendorQuotationVerified,bucket,caseResponse,dateOnly,documentReadiness,fail,getCase,getCustomerCase,notifyTransition,resolveActivityNames,s3,text } from './api.shared.js';
+import { actor,availableCaseActions,assistantDispatchReviewReady,bankApprovalVerified,vendorQuotationVerified,disbursementProofVerified,bucket,caseResponse,dateOnly,documentReadiness,fail,getCase,getCustomerCase,notifyTransition,resolveActivityNames,s3,text } from './api.shared.js';
 
 export const getApiCasesByidAvailableActions: RequestHandler = async (req, res) => { res.json(await availableCaseActions(await getCase(req), actor(req))); };
 
@@ -131,9 +131,8 @@ export const transitionCase: RequestHandler = async (req, res) => {
   if (['INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'INSTALLATION_DONE'].includes(to) && !item.assignedOE) fail(400, 'Assign an operation executive before updating installation');
   let vendorHandoff: { vendor: string } | undefined;
   if (to === 'SEND_TO_VENDOR') {
-    if (item.dispatchReview?.customerVerified !== 'YES' || item.dispatchReview?.vendorVerified !== 'YES') fail(400, 'Customer and vendor must both be verified before processing dispatch');
+    if (!assistantDispatchReviewReady(item)) fail(400, 'The Assistant Operation Head must save the dispatch review with customer and vendor verification set to Yes before processing dispatch');
     if (totalPaidPaise <= 0) fail(400, 'A verified disbursement is required before sending to the vendor');
-    if (!item.materials.length) fail(400, 'Save material requirements before sending to the vendor');
     // New cases use the vendor selected during loan processing. Legacy cases may already have a vendor assignment.
     const vendorId = item.selectedVendor ?? item.assignedVendor;
     if (!vendorId) fail(400, 'Select or assign a vendor before sending the case');
@@ -148,14 +147,12 @@ export const transitionCase: RequestHandler = async (req, res) => {
     }
   }
   let dispatchUpdate: { expectedDispatchDate?: Date; remark: string; updatedBy: Types.ObjectId; updatedAt: Date; dispatchedAt?: Date } | undefined;
-  if (to === 'MATERIAL_NOT_AVAILABLE') {
-    dispatchUpdate = { expectedDispatchDate: dateOnly(req.body?.expectedDispatchDate), remark: text(req.body?.remark, 1000), updatedBy: new Types.ObjectId(user.id), updatedAt: new Date() };
-    item.set('vendorDispatch', dispatchUpdate);
-  } else if (to === 'MATERIAL_DISPATCHED') {
+  if (to === 'MATERIAL_DISPATCHED') {
     dispatchUpdate = { ...(item.vendorDispatch?.expectedDispatchDate ? { expectedDispatchDate: item.vendorDispatch.expectedDispatchDate } : {}), remark: text(req.body?.remark, 1000), updatedBy: new Types.ObjectId(user.id), updatedAt: new Date(), dispatchedAt: new Date() };
     item.set('vendorDispatch', dispatchUpdate);
   }
   if (to === 'DISBURSEMENT_SUBMITTED') {
+    item.set('disbursementProofReview', undefined);
     if (item.bankProgress?.status === 'LOAN_REJECTED') fail(400, 'Resolve the rejected loan before submitting a disbursement');
     let loanPaise: number, amountPaise: number;
     try { loanPaise = toPaise(req.body?.loanAmount); amountPaise = toPaise(req.body?.disbursementAmount); }
@@ -175,6 +172,7 @@ export const transitionCase: RequestHandler = async (req, res) => {
     item.pendingDisbursement = { amount: amountPaise / 100, amountPaise, utr, submittedBy: new Types.ObjectId(user.id), submittedAt: new Date(), ...(disbursementDate ? { disbursementDate } : {}) };
   }
   if (to === 'DISBURSEMENT_DONE') {
+    if (!disbursementProofVerified(item)) fail(400, 'BDH or ABDH must verify the current disbursement proof before marking disbursement done');
     if (!item.pendingDisbursement?.amount || !item.pendingDisbursement.utr) fail(400, 'No disbursement awaits verification');
     if (!item.pendingDisbursement.submittedBy) fail(400, 'Disbursement submitter is missing; review the record');
     if (item.pendingDisbursement.submittedBy.toString() === user.id) fail(403, 'A different user must verify the disbursement');
