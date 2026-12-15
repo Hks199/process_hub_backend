@@ -34,7 +34,7 @@ export const postApiAuthLogin: RequestHandler = async (req, res) => {
   const session = await ProcessSessionModel.create({ user: active._id, userAgent: text(req.get('user-agent'), 200), expiresAt: new Date(now.getTime() + 8 * 60 * 60_000) });
   const token = jwt.sign({ version: active.tokenVersion, sid: session.id }, jwtSecret, { subject: active.id, issuer: 'process-hub', audience: 'process-hub-client', expiresIn: '8h' });
   if (web) res.cookie('process_hub_session', token, { httpOnly: true, secure: appConfig().nodeEnv === 'production', sameSite: 'strict', path: '/api', maxAge: 8 * 60 * 60_000 });
-  res.json({ ...(web ? {} : { token }), user: { id: active.id, name: active.name, role: canonicalRole(active.role) } });
+  res.json({ ...(web ? {} : { token }), user: { id: active.id, name: active.name, role: canonicalRole(active.role), ...(active.role === 'CUSTOMER' ? { mustChangePassword: !!active.mustChangePassword } : {}) } });
 };
 
 const dummyHash = bcrypt.hashSync(randomUUID(), 12);

@@ -10,7 +10,7 @@ import { validNewPassword } from '../process/password.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
 import { actor,bucket,fail,id,s3,text } from './api.shared.js';
 
-export const getApiMe: RequestHandler = (req, res) => { const { id, name, role } = actor(req); res.json({ id, name, role }); };
+export const getApiMe: RequestHandler = async (req, res) => { const { id, name, role } = actor(req); const user = role === 'CUSTOMER' ? await ProcessUserModel.findById(id).select('mustChangePassword').lean() : null; res.json({ id, name, role, ...(role === 'CUSTOMER' ? { mustChangePassword: !!user?.mustChangePassword } : {}) }); };
 
 export const postApiLogout: RequestHandler = async (req, res) => { await ProcessSessionModel.updateOne({ _id: actor(req).sessionId, user: actor(req).id, revokedAt: null }, { $set: { revokedAt: new Date() } }); res.clearCookie('process_hub_session', { path: '/api' }); res.status(204).end(); };
 
@@ -39,7 +39,7 @@ export const postApiAuthChangePassword: RequestHandler = async (req, res) => {
   if (!user || !await bcrypt.compare(current, user.passwordHash)) fail(403, 'Current password is incorrect');
   if (await bcrypt.compare(req.body.newPassword.trim(), user.passwordHash)) fail(400, 'Choose a different password');
   const passwordHash = await bcrypt.hash(req.body.newPassword.trim(), 12);
-  const changed = await ProcessUserModel.updateOne({ _id: user._id, passwordHash: user.passwordHash, tokenVersion: user.tokenVersion, isActive: true }, { $set: { passwordHash }, $inc: { tokenVersion: 1 } });
+  const changed = await ProcessUserModel.updateOne({ _id: user._id, passwordHash: user.passwordHash, tokenVersion: user.tokenVersion, isActive: true }, { $set: { passwordHash, mustChangePassword: false }, $inc: { tokenVersion: 1 } });
   if (changed.modifiedCount !== 1) fail(409, 'Account changed; sign in again');
   await ProcessSessionModel.updateMany({ user: user._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
   res.clearCookie('process_hub_session', { path: '/api' });

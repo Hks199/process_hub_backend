@@ -44,6 +44,7 @@ export const patchApiUsersByid: RequestHandler = async (req, res) => {
   requireRole(actor(req), 'MD');
   const user = await ProcessUserModel.findById(id(req.params.id)).select('+tokenVersion');
   if (!user) fail(404, 'User not found');
+  if (user.role === 'CUSTOMER' && (req.body?.role !== undefined || req.body?.employeeId !== undefined || req.body?.mobile !== undefined)) fail(403, 'Customer account identity and role are managed from the customer record');
   if (user.isRoot) fail(403, 'The root MD account cannot be changed here; use Profile to change its password');
   if (user.role === 'MD' && !await ProcessUserModel.exists({ role: 'MD', isRoot: true, isActive: true })) fail(403, 'Initialize the root MD account before changing other MD accounts');
   if (req.body?.name !== undefined || req.body?.email !== undefined) {
@@ -74,6 +75,7 @@ export const patchApiUsersByid: RequestHandler = async (req, res) => {
     if (!validNewPassword(req.body.password)) fail(400, 'Password must be at least 12 characters and at most 72 UTF-8 bytes');
     const password = req.body.password.trim() as string;
     user.passwordHash = await bcrypt.hash(password, 12);
+    if (user.role === 'CUSTOMER') user.mustChangePassword = true;
     user.set('failedLoginAttempts', 0); user.set('lockedUntil', undefined);
   }
   user.tokenVersion += 1; await user.save().catch(accountConflict);

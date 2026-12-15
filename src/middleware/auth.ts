@@ -58,6 +58,11 @@ export const authenticate: RequestHandler = async (req: AuthedRequest, _res, nex
     ProcessSessionModel.exists({ _id: payload.sid, user: payload.sub, revokedAt: null, expiresAt: { $gt: new Date() } })
   ]);
   if (!user || !session || !user.isActive || user.tokenVersion !== payload.version) return next(Object.assign(new Error('Session expired'), { status: 401 }));
+  if (user.role === 'CUSTOMER') {
+    const allowed = (req.method === 'GET' && ['/api/me', '/api/customer-portal'].includes(('/api' + req.path))) || (req.method === 'POST' && ['/api/logout', '/api/auth/change-password'].includes(('/api' + req.path)));
+    if (!allowed) return next(Object.assign(new Error('Not permitted'), { status: 403 }));
+    if (user.mustChangePassword && ('/api' + req.path) === '/api/customer-portal') return next(Object.assign(new Error('Password change required'), { status: 403, safeMessage: true }));
+  }
   req.actor = { id: user.id, name: user.name, role: canonicalRole(user.role as ProcessRole), sessionId: payload.sid };
   next();
 };
