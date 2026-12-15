@@ -7,10 +7,13 @@ process.env.PROCESS_DATABASE_NAME = `process_hub_material_test_${process.pid}`;
 process.env.MANAGEMENT_DATABASE_NAME = 'management_material_test';
 process.env.JWT_SECRET = 'local-material-test-secret-at-least-32-characters';
 process.env.LOG_LEVEL = 'silent';
+process.env.AWS_REGION='ap-southeast-2';process.env.PROCESS_S3_BUCKET='local-test-bucket';process.env.AWS_ACCESS_KEY_ID='LOCALTEST';process.env.AWS_SECRET_ACCESS_KEY='LOCALTESTSECRET';
 const { connectDatabase, disconnectDatabase } = await import('../dist/database/connection.js');
 const { ProcessUserModel } = await import('../dist/process/process-user.model.js');
 const { ProcessCaseModel } = await import('../dist/process/process-case.model.js');
 const { app } = await import('../dist/app.js');
+const { s3 } = await import('../dist/controllers/api.shared.js');
+const files=new Map();s3.send=async command=>{const input=command.input;if(command.constructor.name==='PutObjectCommand'){files.set(input.Key,input);return {}}if(command.constructor.name==='HeadObjectCommand'){const file=files.get(input.Key);return {ContentLength:file.Body.length,ContentType:file.ContentType,Metadata:file.Metadata}}return {}};
 await connectDatabase();
 let server;
 try {
@@ -50,7 +53,13 @@ try {
   assert.equal((await request(`${root}/transition`, vendor, { status: 'MATERIAL_NOT_AVAILABLE', remark: 'Awaiting stock' })).status, 400);
   assert.equal((await request(`${root}/transition`, vendor, { status: 'MATERIAL_NOT_AVAILABLE', remark: 'Awaiting stock', expectedDispatchDate: '2026-12-31' })).status, 400);
   assert.equal((await request(`${root}/assign`, oh, { role: 'OE', userId: users.OE.id })).status, 400);
-  const dispatched = await request(`${root}/transition`, vendor, { status: 'MATERIAL_DISPATCHED', remark: 'Sent to site' });
+  assert.equal((await request(`${root}/transition`, vendor, { status: 'MATERIAL_DISPATCHED', remark: 'Sent to site' })).status, 400);
+  const keys=[];
+  for (const kind of ['PANEL_SERIAL_PROOF','INVERTER_SERIAL_PROOF']) {
+    const registration=await request(`${root}/uploads`,vendor,{kind,contentType:'application/pdf'});assert.equal(registration.status,200);
+    const response=await fetch(base+`${root}/uploads/${registration.data.uploadId}/content`,{method:'PUT',headers:{Authorization:`Bearer ${vendor}`,'Content-Type':'application/pdf'},body:Buffer.from('%PDF-1.4\nSerial test\n%%EOF')});assert.equal(response.status,204);keys.push(registration.data.key);
+  }
+  const dispatched = await request(`${root}/transition`, vendor, { status: 'MATERIAL_DISPATCHED', remark: 'Sent to site', attachmentKeys:keys });
   assert.equal(dispatched.status, 200); assert.ok(dispatched.data.vendorDispatch.dispatchedAt);
   assert.equal((await request(`${root}/assign`, oh, { role: 'OE', userId: users.OE.id })).status, 200);
   assert.equal((await request(`${root}/materials`, oh, { materials: [{ name: 'Panel', quantity: 6 }], reason: 'Late change' }, 'PUT')).status, 400);

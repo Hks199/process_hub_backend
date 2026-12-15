@@ -49,6 +49,10 @@ try{
  const verification=await stage('ABDH','DISBURSEMENT_DONE');assert.equal(verification.status,200,JSON.stringify(verification.data));
  for(const role of ['ACCOUNTANT','OH','AOH','CP','VDR']) { const n=await req('/api/notifications',tokens[role]);const alert=n.data.items.find(x=>x.caseId===item.id&&x.message==='Disbursement verified and marked done');assert.ok(alert,role);assert.equal((await req(`${path}/notifications/${alert.id}/read`,tokens[role],{},'POST')).status,204,role); }
  const otherNotices=await req('/api/notifications',tokens.other);assert.ok(!otherNotices.data.items.some(x=>x.caseId===item.id));
+ const vendorDocuments=await req(`${path}/documents`,tokens.VDR);assert.equal(vendorDocuments.status,200);assert.deepEqual(vendorDocuments.data.map(d=>d.documentType),['VENDOR_QUOTATION']);
+ const vendorQuotation=vendorDocuments.data[0];assert.equal((await req(`${path}/documents/${vendorQuotation._id}`,tokens.VDR)).status,200);
+ assert.equal((await req(`${path}/documents/${approval._id}`,tokens.VDR)).status,404);assert.equal((await req(`${path}/documents/${proof._id}`,tokens.VDR)).status,404);
+ const otherVendorToken=await login('vendor@test.example');assert.equal((await req(`${path}/documents`,otherVendorToken)).status,404);
  const vendorBeforeDispatch=await req(path,tokens.VDR);assert.equal(vendorBeforeDispatch.status,200);assert.equal(vendorBeforeDispatch.data.vendorDisbursements[0].utr,'UTR123');assert.equal(vendorBeforeDispatch.data.vendorDisbursements[0].amountPaise,5000000);assert.equal(vendorBeforeDispatch.data.loanAmountPaise,undefined);assert.equal((await req(path,await login('vendor@test.example'))).status,404);const vendorBankPage=await req('/api/cases/page',tokens.VDR);assert.ok(vendorBankPage.data.overviewStages.includes('DISBURSEMENT_DONE'));assert.ok(vendorBankPage.data.items.some(row=>row._id===item.id));
  const pre=await req(path,tokens.AOH);assert.equal(pre.status,200);assert.ok(!(await req(`${path}/available-actions`,tokens.OH)).data.availableTransitions.includes('SEND_TO_VENDOR'));
  assert.equal((await stage('OH','SEND_TO_VENDOR')).status,400);
@@ -95,5 +99,11 @@ try{
  assert.equal((await req(`${executivePath}/review`,tokens.BH,{documentId:currentProof._id,decision:'VERIFIED'})).status,200);
  assert.ok((await req(`${executivePath}/available-actions`,tokens.BH)).data.availableTransitions.includes('DISBURSEMENT_DONE'));
 
+ assert.equal((await stage('VDR','MATERIAL_DISPATCHED','Dispatch')).status,400);
+ const panelSerial=await upload('VDR','PANEL_SERIAL_PROOF');
+ assert.equal((await stage('VDR','MATERIAL_DISPATCHED','Dispatch',[panelSerial])).status,400);
+ const inverterSerial=await upload('VDR','INVERTER_SERIAL_PROOF');
+ const dispatched=await stage('VDR','MATERIAL_DISPATCHED','Dispatch',[panelSerial,inverterSerial]);assert.equal(dispatched.status,200,JSON.stringify(dispatched.data));
+ const dispatchedCase=await ProcessCaseModel.findById(item.id).lean();assert.ok(dispatchedCase.attachments.some(a=>a.kind==='PANEL_SERIAL_PROOF'&&a.key===panelSerial));assert.ok(dispatchedCase.attachments.some(a=>a.kind==='INVERTER_SERIAL_PROOF'&&a.key===inverterSerial));
  console.log('Bank survey, sanction and disbursement workflow passed');
 }finally{if(server)await new Promise(resolve=>server.close(resolve));await disconnectDatabase()}

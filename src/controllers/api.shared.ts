@@ -53,7 +53,7 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
   if (!['MD', 'PC', 'AH', 'AE', 'BH', 'ABDH', 'DISCOM', 'BE', 'CP'].includes(user.role)) delete (result as { vendorQuotationReview?: unknown }).vendorQuotationReview;
   if (user.role === 'VDR' && result.dispatchReview) delete (result.dispatchReview as { conversationNotes?: string }).conversationNotes;
   // Bank and admin executives do not need installation photographs or DCR files.
-  if (!['MD', 'PC', 'AH', 'OH', 'AOH', 'OE', 'VDR', 'DISCOM', 'BH', 'ABDH'].includes(user.role)) result.attachments.splice(0);
+  if (!['MD', 'PC', 'AH', 'OH', 'AOH', 'OE', 'DISCOM', 'BH', 'ABDH'].includes(user.role)) result.attachments.splice(0);
   for (const attachment of result.attachments) delete (attachment as { key?: string }).key;
   const canViewBank = ['MD', 'PC', 'AH', 'BH', 'ABDH', 'DISCOM', 'BE', 'CP', 'ACCOUNTANT'].includes(user.role);
   const canViewAdmin = ['MD', 'PC', 'AH', 'AE'].includes(user.role);

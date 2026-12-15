@@ -188,6 +188,10 @@ export const transitionCase: RequestHandler = async (req, res) => {
     item.rejectedDisbursements.push({ amount: item.pendingDisbursement.amount, amountPaise: item.pendingDisbursement.amountPaise ?? toPaise(item.pendingDisbursement.amount), utr: item.pendingDisbursement.utr, submittedBy: item.pendingDisbursement.submittedBy, ...(item.pendingDisbursement.submittedAt ? { submittedAt: item.pendingDisbursement.submittedAt } : {}), ...(item.pendingDisbursement.disbursementDate ? { disbursementDate: item.pendingDisbursement.disbursementDate } : {}), rejectedBy: new Types.ObjectId(user.id), rejectedAt: new Date(), reason: text(req.body?.remark, 1000) });
     item.set('pendingDisbursement', undefined);
   }
+  if (to === 'MATERIAL_DISPATCHED') {
+    const uploads = item.pendingUploads.filter(p => keys.includes(p.key) && p.uploadedBy.toString() === user.id && p.uploadedAt && p.sha256 && p.size);
+    if (keys.length !== 2 || uploads.filter(p => p.kind === 'PANEL_SERIAL_PROOF').length !== 1 || uploads.filter(p => p.kind === 'INVERTER_SERIAL_PROOF').length !== 1) fail(400, 'Upload one panel serial number file and one inverter serial number file before dispatch');
+  }
   if (to === 'DCR_DONE') {
     const uploadedKinds = new Set(item.pendingUploads.filter(p => keys.includes(p.key) && p.uploadedBy.toString() === user.id && p.uploadedAt && p.sha256 && p.size).map(p => p.kind));
     if (!uploadedKinds.has('DCR_CERTIFICATE') || !uploadedKinds.has('VENDOR_INVOICE')) fail(400, 'Upload both the DCR certificate and vendor invoice before completing DCR');
@@ -196,7 +200,7 @@ export const transitionCase: RequestHandler = async (req, res) => {
   let disbursementProofId: Types.ObjectId | undefined;
   for (const key of keys) {
     const pending = item.pendingUploads.find(p => p.key === key && p.uploadedBy.toString() === user.id);
-    const expected = to === 'INSTALLATION_DONE' ? ['INSTALLATION_PHOTO'] : to === 'DCR_DONE' ? ['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'] : to === 'DISBURSEMENT_SUBMITTED' ? ['DISBURSEMENT_PROOF'] : to === 'LOGIN_DONE' ? ['LOGIN_CERTIFICATE'] : to === 'NAME_MODIFICATION_DONE' ? ['NAME_CHANGE_PROOF'] : ['NAME_DOCUMENT_PROVIDED', 'CORRECTION_DOCUMENT_PROVIDED'].includes(to) ? ['NAME_REQUESTED_DOCUMENT'] : [];
+    const expected = to === 'MATERIAL_DISPATCHED' ? ['PANEL_SERIAL_PROOF', 'INVERTER_SERIAL_PROOF'] : to === 'INSTALLATION_DONE' ? ['INSTALLATION_PHOTO'] : to === 'DCR_DONE' ? ['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'] : to === 'DISBURSEMENT_SUBMITTED' ? ['DISBURSEMENT_PROOF'] : to === 'LOGIN_DONE' ? ['LOGIN_CERTIFICATE'] : to === 'NAME_MODIFICATION_DONE' ? ['NAME_CHANGE_PROOF'] : ['NAME_DOCUMENT_PROVIDED', 'CORRECTION_DOCUMENT_PROVIDED'].includes(to) ? ['NAME_REQUESTED_DOCUMENT'] : [];
     if (!pending || !expected.includes(pending.kind) || !pending.uploadedAt || !pending.sha256 || !pending.size || !bucket) fail(400, 'Upload every attachment before completing the stage');
     const head = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
     if (!head.ContentLength || head.ContentLength > 10 * 1024 * 1024 || head.ContentLength !== pending.size || head.ContentType !== pending.contentType || head.Metadata?.sha256 !== pending.sha256) fail(400, 'Uploaded file does not match the validated attachment');
