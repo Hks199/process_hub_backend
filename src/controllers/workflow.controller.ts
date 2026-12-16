@@ -67,6 +67,14 @@ export const transitionCase: RequestHandler = async (req, res) => {
   }
   try { validateTransition({ from: item.status as ProcessStatus, to, role: user.role, assigned, remark: text(req.body?.remark, 1000), utr: text(req.body?.utr, 100), loanAmount, disbursementAmount: amount, attachmentKeys: keys, minimumInstallationPhotos, hasOutstandingLoan: storedLoanPaise > totalPaidPaise }); }
   catch (error) { return fail(400, (error as Error).message); }
+  if (item.status === 'DCR_DONE' && to === 'NET_METERING_IN_PROCESS') {
+    const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).select('state').lean() : await CustomerModel.findById(item.customer).select('state').lean();
+    if (!customer) fail(400, 'Customer details are unavailable');
+    const state = (customer.state ?? '').toLowerCase().replace(/[^a-z]/g, '');
+    const required = isChhattisgarh(customer.state) ? 'PPA_AGREEMENT' : ['odisha', 'orissa'].includes(state) ? 'ODISHA_INSPECTION_REPORT' : undefined;
+    if (required && !item.documents.some(d => d.documentType === required && d.source === 'S3' && d.key && (required !== 'ODISHA_INSPECTION_REPORT' || d.mimeType === 'application/pdf'))) fail(400, 'Generate the required state document before continuing');
+    if (required && !item.discomAssignee) fail(400, 'Assign a Channel Partner or Bank and DISCOM Executive before continuing');
+  }
   if (to === 'QUOTATION_SENT' && !item.documents.some(d => d.documentType === 'CUSTOMER_QUOTATION' && d.source === 'S3' && d.key)) fail(400, 'Generate a customer quotation before marking it sent');
   if (item.status === 'CUSTOMER_VERIFICATION_DONE' && ['LOGIN_DONE', 'NAME_CHANGE', 'NAME_CORRECTION'].includes(to) && (!item.adminReview?.customerVerified || !item.assignedAE)) fail(400, 'Verify customer details and assign an admin executive before continuing');
   if (to === 'CUSTOMER_VERIFICATION_DONE') item.set('adminReview.customerVerified', true);
@@ -197,8 +205,8 @@ export const transitionCase: RequestHandler = async (req, res) => {
     if (keys.length !== 3 || ['UNLOADED_MATERIAL_PHOTO', 'UNLOADED_SITE_PHOTO', 'UNLOADING_VIDEO'].some(kind => uploads.filter(p => p.kind === kind).length !== 1)) fail(400, 'Upload one material photo, one site photo and one unloading video');
   }
   if (to === 'DCR_DONE') {
-    const uploadedKinds = new Set(item.pendingUploads.filter(p => keys.includes(p.key) && p.uploadedBy.toString() === user.id && p.uploadedAt && p.sha256 && p.size).map(p => p.kind));
-    if (!uploadedKinds.has('DCR_CERTIFICATE') || !uploadedKinds.has('VENDOR_INVOICE')) fail(400, 'Upload both the DCR certificate and vendor invoice before completing DCR');
+    const uploads = item.pendingUploads.filter(p => keys.includes(p.key) && p.uploadedBy.toString() === user.id && p.uploadedAt && p.sha256 && p.size);
+    if (keys.length !== 3 || ['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].some(kind => uploads.filter(p => p.kind === kind).length !== 1)) fail(400, 'Upload one DCR certificate, one vendor invoice and one meter payment receipt before completing DCR');
   }
   if (['NAME_MODIFICATION_DONE', 'NAME_DOCUMENT_PROVIDED', 'CORRECTION_DOCUMENT_PROVIDED', 'DISBURSEMENT_SUBMITTED'].includes(to) && keys.length !== 1) fail(400, 'Upload exactly one required document before updating the stage');
   let disbursementProofId: Types.ObjectId | undefined;

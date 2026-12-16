@@ -142,6 +142,9 @@ test('workflow overview stages follow role responsibilities while preserving cas
   assert.ok(!overviewCaseStages('BH', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('ADMIN_REVIEW'));
   assert.ok(overviewCaseStages('BE', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('NAME_CORRECTION_IN_PROCESS'));
   assert.ok(overviewCaseStages('BE', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('DCR_DONE'));
+  assert.ok(overviewCaseStages('VDR', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('DCR_DONE'));
+  assert.ok(!availableTransitions('INSTALLATION_DONE', 'MD', true, true).includes('DCR_DONE'));
+  assert.ok(availableTransitions('INSTALLATION_DONE', 'VDR', true, true).includes('DCR_DONE'));
   for (const role of ['OH', 'AOH']) assert.ok(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('SEND_TO_VENDOR'), role);
   for (const role of ['VDR', 'OH', 'AOH']) assert.ok(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('MATERIAL_DISPATCHED'), role);
   for (const role of ['VDR', 'OH', 'AOH']) assert.ok(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('MATERIAL_UNLOADED'), role);

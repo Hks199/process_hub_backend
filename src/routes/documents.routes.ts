@@ -14,6 +14,7 @@ router.delete('/api/cases/:id/quotations/:documentId', quotationManagement.delet
 router.get('/api/cases/:id/quotations/:documentId/share', quotation.shareQuotation);
 router.get('/api/cases/:id/quotations/:documentId/content', quotation.downloadQuotation);
 router.post('/api/cases/:id/ppa', handlers.postApiCasesByidPpa);
+router.put('/api/cases/:id/odisha-inspection', express.raw({ type: 'application/pdf', limit: '10mb' }), handlers.putApiCasesByidOdishaInspection);
 router.post('/api/cases/:id/cspdcl-application', handlers.postApiCasesByidCspdclApplication);
 router.get('/api/cases/:id/documents', handlers.getApiCasesByidDocuments);
 router.get('/api/cases/:id/documents/:documentId', handlers.getApiCasesByidDocumentsBydocumentId);

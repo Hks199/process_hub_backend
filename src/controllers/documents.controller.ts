@@ -8,19 +8,37 @@ import { CustomerDocumentModel } from '../models/customer-document.model.js';
 import { CustomerModel } from '../models/customer.model.js';
 import { ProcessCustomerModel } from '../models/process-customer.model.js';
 import { isAssigned } from '../process/access.js';
-import { isChhattisgarh, renderPpa } from '../process/ppa.js';
+import { isChhattisgarh, renderPpaPdf } from '../process/ppa.js';
 import { renderCspdcl } from '../process/cspdcl.js';
 import { dateOnly,notifyCase } from './api.shared.js';
 import { matchesFileSignature } from '../process/file-signature.js';
 import { DOCUMENT_TYPES,googleDriveLink } from '../services/workbook.js';
 import { Actor,actor,bucket,currentDisbursementProof,fail,getCase,id,requireRole,s3,text } from './api.shared.js';
 
+/** Respect the current DISCOM task; recognise legacy task assignments recorded after DCR. */
+function canViewDiscomTaskDocument(item: Awaited<ReturnType<typeof getCase>>, user: Actor): boolean {
+  if (!['CP', 'BE'].includes(user.role)) return false;
+  if (item.discomAssignee) return item.discomAssigneeRole === user.role && item.discomAssignee.toString() === user.id;
+  const history = item.history;
+  let dcrIndex = -1;
+  for (let i = 0; i < history.length; i++) if (history[i]?.kind === 'STATUS' && history[i]?.toStatus === 'DCR_DONE') dcrIndex = i;
+  if (dcrIndex < 0) return item.bankAssigneeRole === user.role && item.bankAssignee?.toString() === user.id;
+  for (let i = history.length - 1; i > dcrIndex; i--) {
+    const entry = history[i]!;
+    const after = entry.after as { role?: unknown; userId?: unknown } | undefined;
+    if (entry.kind !== 'ASSIGNMENT' || !after || !['CP', 'BE'].includes(String(after.role)) || !['BH', 'ABDH', 'DISCOM'].includes(entry.actorRole ?? '')) continue;
+    const current = after.role === 'CP' ? item.assignedCP : item.assignedBE;
+    return after.role === user.role && String(after.userId) === user.id && current?.toString() === user.id;
+  }
+  return item.bankAssigneeRole === user.role && item.bankAssignee?.toString() === user.id;
+}
+
 export const getApiCasesByidDocuments: RequestHandler = async (req, res) => {
   requireRole(actor(req), 'MD', 'PC', 'AH', 'AE', 'BH', 'BE', 'DISCOM', 'CP', 'VDR');
   const item = await getCase(req);
   const management = !['CP', 'VDR'].includes(actor(req).role) && item.customerSource === 'MANAGEMENT' ? await CustomerDocumentModel.find({ customer: item.customer }).select('documentType fileName mimeType verificationStatus uploadedAt').lean() : [];
   const decisions = new Map((item.adminReview?.documentReviews ?? []).map(review => [review.document.toString(), review.decision]));
-  res.json([...management.map(d => ({ ...d, verificationStatus: decisions.get(d._id.toString()) ?? 'PENDING' })), ...item.documents.filter(d => actor(req).role !== 'VDR' || d.documentType === 'VENDOR_QUOTATION').filter(d => actor(req).role !== 'CP' || ['NAME_CHANGE_PROOF', 'NAME_REQUESTED_DOCUMENT', 'DISBURSEMENT_PROOF', 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION', 'VENDOR_QUOTATION'].includes(d.documentType)).filter(d => d.documentType !== 'DISBURSEMENT_PROOF' || ['MD', 'PC', 'BH', 'ABDH', 'DISCOM', 'BE', 'CP'].includes(actor(req).role)).filter(d => !['PPA_AGREEMENT', 'CSPDCL_APPLICATION'].includes(d.documentType) || ['MD', 'PC', 'AH', 'DISCOM', 'BH', 'ABDH'].includes(actor(req).role)).map(d => ({ _id: d._id, documentType: d.documentType, fileName: d.fileName, mimeType: d.mimeType, isCurrentDisbursementProof: d.documentType === 'DISBURSEMENT_PROOF' && currentDisbursementProof(item)?._id.toString() === d._id.toString(), verificationStatus: d.documentType === 'DISBURSEMENT_PROOF' ? (item.disbursementProofReview?.document?.toString() === d._id.toString() ? item.disbursementProofReview?.decision ?? 'PENDING' : 'PENDING') : d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' ? (item.bankApprovalReview?.document?.toString() === d._id.toString() ? item.bankApprovalReview?.decision ?? 'PENDING' : 'PENDING') : d.documentType === 'VENDOR_QUOTATION' ? (item.vendorQuotationReview?.document?.toString() === d._id.toString() ? item.vendorQuotationReview?.decision ?? 'PENDING' : 'PENDING') : decisions.get(d._id.toString()) ?? 'PENDING', uploadedAt: d.updatedAt, source: d.source }))]);
+  res.json([...management.map(d => ({ ...d, verificationStatus: decisions.get(d._id.toString()) ?? 'PENDING' })), ...item.documents.filter(d => actor(req).role !== 'VDR' || d.documentType === 'VENDOR_QUOTATION').filter(d => actor(req).role !== 'CP' || ['NAME_CHANGE_PROOF', 'NAME_REQUESTED_DOCUMENT', 'DISBURSEMENT_PROOF', 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION', 'VENDOR_QUOTATION', ...(canViewDiscomTaskDocument(item, actor(req)) ? ['PPA_AGREEMENT','ODISHA_INSPECTION_REPORT'] : [])].includes(d.documentType)).filter(d => d.documentType !== 'DISBURSEMENT_PROOF' || ['MD', 'PC', 'BH', 'ABDH', 'DISCOM', 'BE', 'CP'].includes(actor(req).role)).filter(d => !['PPA_AGREEMENT', 'CSPDCL_APPLICATION', 'ODISHA_INSPECTION_REPORT'].includes(d.documentType) || ['MD', 'PC', 'AH', 'DISCOM', 'BH', 'ABDH'].includes(actor(req).role) || (['CP', 'BE'].includes(actor(req).role) && d.documentType !== 'CSPDCL_APPLICATION' && canViewDiscomTaskDocument(item, actor(req)))).map(d => ({ _id: d._id, documentType: d.documentType, fileName: d.fileName, mimeType: d.mimeType, isCurrentDisbursementProof: d.documentType === 'DISBURSEMENT_PROOF' && currentDisbursementProof(item)?._id.toString() === d._id.toString(), verificationStatus: d.documentType === 'DISBURSEMENT_PROOF' ? (item.disbursementProofReview?.document?.toString() === d._id.toString() ? item.disbursementProofReview?.decision ?? 'PENDING' : 'PENDING') : d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' ? (item.bankApprovalReview?.document?.toString() === d._id.toString() ? item.bankApprovalReview?.decision ?? 'PENDING' : 'PENDING') : d.documentType === 'VENDOR_QUOTATION' ? (item.vendorQuotationReview?.document?.toString() === d._id.toString() ? item.vendorQuotationReview?.decision ?? 'PENDING' : 'PENDING') : decisions.get(d._id.toString()) ?? 'PENDING', uploadedAt: d.updatedAt, source: d.source }))]);
 };
 
 export const getApiCasesByidDocumentsBydocumentId: RequestHandler = async (req, res) => {
@@ -30,12 +48,12 @@ export const getApiCasesByidDocumentsBydocumentId: RequestHandler = async (req, 
   const own = item.documents.find(d => d._id.toString() === documentId);
   if (own) {
     if (actor(req).role === 'VDR' && own.documentType !== 'VENDOR_QUOTATION') fail(404, 'Document not found');
-    if (actor(req).role === 'CP' && !['NAME_CHANGE_PROOF', 'NAME_REQUESTED_DOCUMENT', 'DISBURSEMENT_PROOF', 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION', 'VENDOR_QUOTATION'].includes(own.documentType)) fail(404, 'Document not found');
+    if (actor(req).role === 'CP' && !['NAME_CHANGE_PROOF', 'NAME_REQUESTED_DOCUMENT', 'DISBURSEMENT_PROOF', 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION', 'VENDOR_QUOTATION', ...(canViewDiscomTaskDocument(item, actor(req)) ? ['PPA_AGREEMENT','ODISHA_INSPECTION_REPORT'] : [])].includes(own.documentType)) fail(404, 'Document not found');
     if (own.documentType === 'DISBURSEMENT_PROOF') requireRole(actor(req), 'MD', 'PC', 'BH', 'BE', 'CP');
-    if (['PPA_AGREEMENT', 'CSPDCL_APPLICATION'].includes(own.documentType)) requireRole(actor(req), 'MD', 'PC', 'AH', 'DISCOM');
+    if (['PPA_AGREEMENT', 'CSPDCL_APPLICATION', 'ODISHA_INSPECTION_REPORT'].includes(own.documentType) && !(['CP', 'BE'].includes(actor(req).role) && own.documentType !== 'CSPDCL_APPLICATION' && canViewDiscomTaskDocument(item, actor(req)))) requireRole(actor(req), 'MD', 'PC', 'AH', 'DISCOM');
     if (own.source === 'LINK') return res.json({ url: googleDriveLink(own.url) });
     if (!bucket || !own.key) return fail(503, 'File storage is not configured');
-    return res.json({ url: await getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: own.key }), { expiresIn: 300 }) });
+    return res.json({ url: await getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: own.key, ...(req.query.download === '1' && own.documentType === 'PPA_AGREEMENT' ? { ResponseContentDisposition: `attachment; filename="Power Purchase Agreement.${own.mimeType === 'application/pdf' ? 'pdf' : 'html'}"` } : {}) }), { expiresIn: 300 }) });
   }
   if (['CP', 'VDR'].includes(actor(req).role)) fail(404, 'Document not found');
   const document = item.customerSource === 'MANAGEMENT' ? await CustomerDocumentModel.findOne({ _id: documentId, customer: item.customer }).select('s3Key') : null;
@@ -46,7 +64,7 @@ export const getApiCasesByidDocumentsBydocumentId: RequestHandler = async (req, 
 };
 
 export const postApiCasesByidPpa: RequestHandler = async (req, res) => {
-  const user = actor(req); requireRole(user, 'PC');
+  const user = actor(req); requireRole(user, 'PC', 'BH');
   const item = await getCase(req);
   if (item.status !== 'DCR_DONE' && !item.history.some(entry => entry.toStatus === 'DCR_DONE')) fail(400, 'PPA is available after DCR is completed');
   const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).lean() : await CustomerModel.findById(item.customer).lean();
@@ -59,11 +77,12 @@ export const postApiCasesByidPpa: RequestHandler = async (req, res) => {
   if (!city || !bpNumber || !/^[a-zA-Z0-9 /-]{1,100}$/.test(bpNumber)) fail(400, 'Enter the city and a valid BP number');
   const agreementDate = dateOnly(req.body?.agreementDate).toISOString().slice(0, 10);
   if (!bucket || !process.env.AWS_REGION) fail(503, 'File storage is not configured');
-  const body = Buffer.from(renderPpa({ city, agreementDate, name, address, bpNumber, capacity: `${capacity} KW`, tariff }), 'utf8');
-  const key = `process-hub/${item.id}/documents/${randomUUID()}.html`;
-  await s3.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: 'text/html; charset=utf-8', ContentDisposition: 'inline', CacheControl: 'private, no-store', IfNoneMatch: '*' }));
+  let body: Buffer;
+  try { body = Buffer.from(await renderPpaPdf({ city, agreementDate, name, address, bpNumber, capacity: `${capacity} KW`, tariff })); } catch (error) { if (error instanceof Error && /cannot encode/i.test(error.message)) fail(400, 'Some customer details contain characters not supported by the agreement font'); throw error; }
+  const key = `process-hub/${item.id}/documents/${randomUUID()}.pdf`;
+  await s3.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: 'application/pdf', ContentDisposition: 'inline', CacheControl: 'private, no-store', IfNoneMatch: '*' }));
   const docId = new Types.ObjectId();
-  item.documents.push({ _id: docId, documentType: 'PPA_AGREEMENT', source: 'S3', key, fileName: 'Power Purchase Agreement.html', mimeType: 'text/html', scanStatus: 'NOT_SCANNED', updatedBy: new Types.ObjectId(user.id), updatedAt: new Date() });
+  item.documents.push({ _id: docId, documentType: 'PPA_AGREEMENT', source: 'S3', key, fileName: 'Power Purchase Agreement.pdf', mimeType: 'application/pdf', scanStatus: 'NOT_SCANNED', updatedBy: new Types.ObjectId(user.id), updatedAt: new Date() });
   item.history.push({ kind: 'NOTE', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, at: new Date(), remark: 'Power Purchase Agreement created' });
   notifyCase(item, 'Power Purchase Agreement created', 'DISCOM');
   try { await item.save(); } catch (error) {
@@ -195,9 +214,9 @@ export const putApiCasesByidUploadsByuploadIdContent: RequestHandler = async (re
 };
 
 export const getApiCasesByidAttachmentsByattachmentId: RequestHandler = async (req, res) => {
-  const item = await getCase(req); requireRole(actor(req), 'MD', 'PC', 'AH', 'OH', 'OE', 'DISCOM'); if (!bucket) fail(503, 'File storage is not configured');
+  const item = await getCase(req); requireRole(actor(req), 'MD', 'PC', 'AH', 'OH', 'OE', 'DISCOM', 'VDR'); if (!bucket) fail(503, 'File storage is not configured');
   const attachment = item.attachments.find(a => a._id.toString() === id(req.params.attachmentId));
-  if (!attachment) fail(404, 'Attachment not found');
+  if (!attachment || actor(req).role === 'VDR' && !['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].includes(attachment.kind)) fail(404, 'Attachment not found');
   res.json({ url: await getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: attachment.key }), { expiresIn: 300 }) });
 };
 
@@ -224,3 +243,21 @@ async function replaceDocument(item: Awaited<ReturnType<typeof getCase>>, user: 
 }
 
 const installationCategories = ['PANELS', 'INVERTER', 'MOUNTING', 'WIRING', 'EARTHING', 'SITE_OVERVIEW', 'METER', 'OTHER'] as const;
+
+/** Store the inspection report supplied by the operations team. */
+export const putApiCasesByidOdishaInspection: RequestHandler = async (req, res) => {
+  const user = actor(req); requireRole(user, 'BH');
+  const item = await getCase(req);
+  if (item.status !== 'DCR_DONE') fail(400, 'Inspection report is available at DCR Done');
+  const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).lean() : await CustomerModel.findById(item.customer).lean();
+  if (!customer || !['odisha','orissa'].includes((customer.state ?? '').toLowerCase().replace(/[^a-z]/g,''))) fail(400, 'This report is only available for Odisha customers');
+  if (!Buffer.isBuffer(req.body) || req.body.length > 10 * 1024 * 1024 || !matchesFileSignature(req.body, 'application/pdf')) fail(400, 'Choose a valid PDF up to 10 MB');
+  if (!bucket || !process.env.AWS_REGION) fail(503, 'File storage is not configured');
+  const key = `process-hub/${item.id}/documents/${randomUUID()}.pdf`;
+  await s3.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: req.body, ContentType: 'application/pdf', ContentDisposition: 'inline', CacheControl: 'private, no-store', IfNoneMatch: '*' }));
+  const docId = new Types.ObjectId();
+  item.documents.push({ _id: docId, documentType: 'ODISHA_INSPECTION_REPORT', source: 'S3', key, fileName: 'Odisha inspection report.pdf', mimeType: 'application/pdf', scanStatus: 'NOT_SCANNED', updatedBy: new Types.ObjectId(user.id), updatedAt: new Date() });
+  item.history.push({ kind: 'NOTE', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, at: new Date(), remark: 'Odisha inspection report PDF uploaded' });
+  try { await item.save(); } catch (error) { await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key })).catch(() => undefined); throw error; }
+  res.status(201).json({ documentId: docId, url: await getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: 300 }) });
+};

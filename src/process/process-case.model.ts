@@ -22,6 +22,8 @@ const processCaseSchema = new Schema({
   assignedBE: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   bankAssignee: { type: Schema.Types.ObjectId, ref: 'ProcessUser', index: true },
   bankAssigneeRole: { type: String, enum: ['CP', 'BE'] },
+  discomAssignee: { type: Schema.Types.ObjectId, ref: 'ProcessUser', index: true },
+  discomAssigneeRole: { type: String, enum: ['CP', 'BE'] },
   assignedAOH: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   assignedOE: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   selectedVendor: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },

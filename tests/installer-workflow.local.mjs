@@ -15,13 +15,13 @@ const { ProcessSettingModel } = await import('../dist/process/process-setting.mo
 const { s3 } = await import('../dist/controllers/api.shared.js');
 const { app } = await import('../dist/app.js');
 const objects = new Map();
-s3.send = async command => { const input=command.input; if(command.constructor.name==='PutObjectCommand') objects.set(input.Key,input); if(command.constructor.name==='DeleteObjectCommand') objects.delete(input.Key); return {}; };
+s3.send = async command => { const input=command.input; if(command.constructor.name==='PutObjectCommand') objects.set(input.Key,input); if(command.constructor.name==='DeleteObjectCommand') objects.delete(input.Key); if(command.constructor.name==='HeadObjectCommand'){const f=objects.get(input.Key);return {ContentLength:f.Body.length,ContentType:f.ContentType,Metadata:f.Metadata}} return {}; };
 await connectDatabase(); let server;
 try {
  const passwordHash=await bcrypt.hash('installer-test-password',4), users={};
- for(const role of ['OH','AOH','AH']) users[role]=await ProcessUserModel.create({name:role,email:`${role.toLowerCase()}@installer.test`,role,passwordHash});
+ for(const role of ['OH','AOH','AH','BH','ABDH','ACCOUNTANT','VDR']) users[role]=await ProcessUserModel.create({name:role,email:`${role.toLowerCase()}@installer.test`,role,passwordHash});
  const customer=await ProcessCustomerModel.create({customerName:'Installation Test',mobileNumber:'9999999999',customerCode:'INST-1',importKey:'inst1',createdBy:users.AH.id});
- const item=await ProcessCaseModel.create({customer:customer.id,customerSource:'PROCESS',status:'MATERIAL_UNLOADED'});
+ const item=await ProcessCaseModel.create({customer:customer.id,customerSource:'PROCESS',status:'MATERIAL_UNLOADED',assignedVendor:users.VDR.id});
  await ProcessSettingModel.create({key:'min_installation_photos',values:['1'],updatedBy:users.AH.id});
  server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});
  const base=`http://127.0.0.1:${server.address().port}`;
@@ -49,7 +49,28 @@ try {
  assert.equal((await req('/api/installer/submit',installer,{})).status,200);
  assert.equal((await req(`${path}/installer-verify`,tokens.OH,{})).status,200);
  assert.equal((await ProcessCaseModel.findById(item.id)).status,'INSTALLATION_DONE');
+
+ const installMessage='Installation verified: vendor must upload DCR certificate, invoice and meter payment receipt';
  assert.equal((await req(`${path}/installer-verify`,tokens.OH,{})).status,409);
- assert.equal(objects.size,4);
+ for (const role of ['OH','AOH','BH','ABDH','ACCOUNTANT','VDR']) {
+   const notices=await req('/api/notifications',tokens[role]);
+   assert.equal(notices.status,200,role); assert.equal(notices.data.items.filter(n=>n.caseId===item.id && n.message===installMessage).length,1,role);
+ }
+ async function uploadDcr(kind) {
+   const registration=await req(`${path}/uploads`,tokens.VDR,{kind,contentType:'application/pdf'}); assert.equal(registration.status,200,JSON.stringify(registration.data));
+   const content=Buffer.from('%PDF-1.4\nDCR test\n%%EOF');
+   assert.equal((await req(`${path}/uploads/${registration.data.uploadId}/content`,tokens.VDR,content,'PUT','application/pdf')).status,204);
+   return registration.data.key;
+ }
+ const dcr=await uploadDcr('DCR_CERTIFICATE'), invoice=await uploadDcr('VENDOR_INVOICE');
+ assert.equal((await req(`${path}/transition`,tokens.VDR,{status:'DCR_DONE',attachmentKeys:[dcr,invoice]})).status,400);
+ const receipt=await uploadDcr('METER_PAYMENT_RECEIPT');
+ const complete=await req(`${path}/transition`,tokens.VDR,{status:'DCR_DONE',attachmentKeys:[dcr,invoice,receipt]}); assert.equal(complete.status,200,JSON.stringify(complete.data));
+ const vendorCase=await req(path,tokens.VDR); assert.equal(vendorCase.status,200); assert.equal(vendorCase.data.attachments.filter(f=>['DCR_CERTIFICATE','VENDOR_INVOICE','METER_PAYMENT_RECEIPT'].includes(f.kind)).length,3);
+ const vendorPage=await req('/api/cases/page',tokens.VDR); assert.ok(vendorPage.data.overviewStages.includes('DCR_DONE'));
+ for (const role of ['BH','ABDH']) { const notices=await req('/api/notifications',tokens[role]); assert.ok(notices.data.items.some(n=>n.caseId===item.id&&n.message==='Case status: dcr done'),role); }
+
+
+ assert.equal(objects.size,7);
  console.log('Installer link, uploads, rework, access and verification passed');
 } finally { if(server) await new Promise(resolve=>server.close(resolve)); await disconnectDatabase(); }

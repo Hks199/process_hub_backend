@@ -53,7 +53,8 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
   if (!['MD', 'PC', 'AH', 'AE', 'BH', 'ABDH', 'DISCOM', 'BE', 'CP'].includes(user.role)) delete (result as { vendorQuotationReview?: unknown }).vendorQuotationReview;
   if (user.role === 'VDR' && result.dispatchReview) delete (result.dispatchReview as { conversationNotes?: string }).conversationNotes;
   // Bank and admin executives do not need installation photographs or DCR files.
-  if (!['MD', 'PC', 'AH', 'OH', 'AOH', 'OE', 'DISCOM', 'BH', 'ABDH'].includes(user.role)) result.attachments.splice(0);
+  if (user.role === 'VDR') result.attachments = result.attachments.filter(attachment => ['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].includes(attachment.kind)) as typeof result.attachments;
+  else if (!['MD', 'PC', 'AH', 'OH', 'AOH', 'OE', 'DISCOM', 'BH', 'ABDH'].includes(user.role)) result.attachments.splice(0);
   for (const attachment of result.attachments) delete (attachment as { key?: string }).key;
   const canViewBank = ['MD', 'PC', 'AH', 'BH', 'ABDH', 'DISCOM', 'BE', 'CP', 'ACCOUNTANT'].includes(user.role);
   const canViewAdmin = ['MD', 'PC', 'AH', 'AE'].includes(user.role);
@@ -170,6 +171,14 @@ export function notifyTransition(item: Awaited<ReturnType<typeof getCase>>, stat
     if (item.notifications.length > 300) item.set('notifications', item.notifications.slice(-300));
     return;
   }
+  if (status === 'INSTALLATION_DONE') {
+    const message = 'Installation verified: vendor must upload DCR certificate, invoice and meter payment receipt';
+    notifyCase(item, message, 'OH', item.assignedVendor ?? undefined);
+    item.notifications.push({ targetRole: 'BH', message, createdAt: new Date(), readBy: [] });
+    item.notifications.push({ targetRole: 'ACCOUNTANT', message, createdAt: new Date(), readBy: [] });
+    if (item.notifications.length > 300) item.set('notifications', item.notifications.slice(-300));
+    return;
+  }
   if (status === 'SEND_TO_VENDOR') {
     const message = 'Your application is being processed for dispatch';
     notifyCase(item, message);
@@ -185,7 +194,7 @@ export function notifyTransition(item: Awaited<ReturnType<typeof getCase>>, stat
     GENERATION_METER_SENT_TO_OH: 'OH', GENERATION_METER_INSTALLED: 'DISCOM', GENERATION_METER_ON: 'AH', SUBSIDY_DONE: 'BH'
   };
   const targetUser = status === 'DISBURSEMENT_REJECTED' ? item.bankAssignee : ['NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'GENERATION_METER_ON'].includes(status) ? item.assignedAE :
-    status === 'INSTALLATION_DONE' ? item.assignedVendor : undefined;
+    undefined;
   if (status === 'SUBSIDY_DONE' && (item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0)) <= verifiedPaise(item.disbursements)) delete roleTargets.SUBSIDY_DONE;
   if (status === 'DISBURSEMENT_DONE' && item.status === 'SUBSIDY_DONE') delete roleTargets.DISBURSEMENT_DONE;
   notifyCase(item, `Case status: ${status === 'BANK_LOAN_DONE' ? 'bank loan online done' : status.replaceAll('_', ' ').toLowerCase()}`, roleTargets[status], targetUser ?? undefined);

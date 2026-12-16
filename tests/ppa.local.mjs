@@ -1,6 +1,7 @@
 if (process.env.PROCESS_HUB_ALLOW_LOCAL_TEST !== '1') throw new Error('Local test opt-in required');
 import assert from 'node:assert/strict';
 import bcrypt from 'bcryptjs';
+import { PDFDocument } from 'pdf-lib';
 import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 const objects = new Map();
 S3Client.prototype.send = async function(command) {
@@ -32,9 +33,7 @@ try {
  assert.equal((await req(`${root}/ppa`,pc,{...data,bpNumber:''})).status,400);
  assert.equal((await req(`${root}/ppa`,pc,{...data,agreementDate:'2026-02-30'})).status,400);
  let made=await req(`${root}/ppa`,pc,data);assert.equal(made.status,201);assert.match(made.data.url,/^https:\/\//);assert.equal(objects.size,1);
- const stored=[...objects.values()][0];assert.equal(stored.ContentType,'text/html; charset=utf-8');const html=stored.Body.toString('utf8');
- for(const text of ['POWER PURCHASE AGREEMENT','Customer A','Raipur','001234','3 KW','Rs. 2.75 per kWh','Street &lt;script&gt;','CSPDCL','WITNESSES'])assert.ok(html.includes(text),text);
- assert.ok(!html.includes('Customer B'));assert.ok(!html.includes('<script>'));
+ const stored=[...objects.values()][0];assert.equal(stored.ContentType,'application/pdf');assert.ok(stored.Body.subarray(0,5).equals(Buffer.from('%PDF-')));const document=await PDFDocument.load(stored.Body);assert.ok(document.getPageCount()>=2);
  for(const token of [pc,ah,md,discom]){const docs=await req(`${root}/documents`,token);assert.equal(docs.status,200);assert.ok(docs.data.some(d=>d._id===made.data.documentId));assert.equal((await req(`${root}/documents/${made.data.documentId}`,token)).status,200);}
  const hidden=await req(`${root}/documents`,ae);assert.equal(hidden.data.some(d=>d._id===made.data.documentId),false);assert.equal((await req(`${root}/documents/${made.data.documentId}`,ae)).status,403);
  assert.equal((await req(`/api/cases/${alias.id}/ppa`,pc,data)).status,201);
