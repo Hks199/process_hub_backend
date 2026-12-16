@@ -143,6 +143,11 @@ test('workflow overview stages follow role responsibilities while preserving cas
   assert.ok(overviewCaseStages('BE', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('NAME_CORRECTION_IN_PROCESS'));
   assert.ok(overviewCaseStages('BE', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('DCR_DONE'));
   for (const role of ['OH', 'AOH']) assert.ok(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('SEND_TO_VENDOR'), role);
+  for (const role of ['VDR', 'OH', 'AOH']) assert.ok(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('MATERIAL_DISPATCHED'), role);
+  for (const role of ['VDR', 'OH', 'AOH']) assert.ok(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('MATERIAL_UNLOADED'), role);
+  assert.ok(availableTransitions('MATERIAL_DISPATCHED', 'VDR', true, false).includes('MATERIAL_UNLOADED'));
+  assert.ok(!availableTransitions('MATERIAL_DISPATCHED', 'OH', true, false).includes('INSTALLATION_IN_PROCESS'));
+  assert.ok(availableTransitions('MATERIAL_UNLOADED', 'OH', true, false).includes('INSTALLATION_IN_PROCESS'));
   for (const role of ['AH', 'AE', 'BH', 'DISCOM', 'BE', 'OH', 'OE', 'VDR']) {
     assert.ok(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').every(stage => visibleCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').includes(stage)));
     assert.ok(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').length > 0);
@@ -253,7 +258,8 @@ test('bank routing requires all six current documents to be verified', () => {
 test('installation and DCR require attachments and material shortage requires a remark', () => {
   assert.throws(() => validateTransition({ from: 'INSTALLATION_IN_PROCESS', to: 'INSTALLATION_DONE', role: 'OE', assigned: true }));
   assert.throws(() => validateTransition({ from: 'INSTALLATION_IN_PROCESS', to: 'INSTALLATION_DONE', role: 'OE', assigned: true, attachmentKeys: Array.from({ length: 19 }, (_, i) => `photo-${i}`) }));
-  assert.doesNotThrow(() => validateTransition({ from: 'INSTALLATION_IN_PROCESS', to: 'INSTALLATION_DONE', role: 'OE', assigned: true, attachmentKeys: Array.from({ length: 20 }, (_, i) => `photo-${i}`) }));
+  assert.throws(() => validateTransition({ from: 'INSTALLATION_IN_PROCESS', to: 'INSTALLATION_DONE', role: 'OE', assigned: true, attachmentKeys: Array.from({ length: 20 }, (_, i) => `photo-${i}`) }));
+  for (const role of ['OH', 'AOH', 'MD', 'PC']) assert.throws(() => validateTransition({ from: 'MATERIAL_UNLOADED', to: 'INSTALLATION_DONE', role, assigned: true, attachmentKeys: Array.from({ length: 20 }, (_, i) => `photo-${i}`) }));
   assert.throws(() => validateTransition({ from: 'INSTALLATION_IN_PROCESS', to: 'INSTALLATION_DONE', role: 'OE', assigned: true, minimumInstallationPhotos: 25, attachmentKeys: Array.from({ length: 20 }, (_, i) => `photo-${i}`) }));
   assert.throws(() => validateTransition({ from: 'INSTALLATION_DONE', to: 'DCR_DONE', role: 'VDR', assigned: true }));
   assert.throws(() => validateTransition({ from: 'SEND_TO_VENDOR', to: 'MATERIAL_NOT_AVAILABLE', role: 'VDR', assigned: true }));

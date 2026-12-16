@@ -1,0 +1,12 @@
+import express from 'express';
+import * as h from '../controllers/installer.controller.js';
+export const installerPublicRoutes = express.Router();
+installerPublicRoutes.get('/api/installer/session', h.getPublic);
+installerPublicRoutes.put('/api/installer/upload', express.raw({ type: ['image/jpeg','image/png','image/webp','video/mp4','video/quicktime'], limit: '50mb' }), h.upload);
+installerPublicRoutes.post('/api/installer/submit', h.submit);
+export const installerStaffRoutes = express.Router();
+installerStaffRoutes.post('/api/cases/:id/installer-link', h.createLink);
+installerStaffRoutes.get('/api/cases/:id/installer-review', h.getReview);
+installerStaffRoutes.get('/api/cases/:id/installer-files/:fileId', h.getFile);
+installerStaffRoutes.post('/api/cases/:id/installer-verify', h.verify);
+installerStaffRoutes.post('/api/cases/:id/installer-reject', h.reject);

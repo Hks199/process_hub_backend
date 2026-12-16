@@ -17,8 +17,19 @@ test('all existing routes are registered once in feature routers', () => {
   assert.deepEqual(routes, expected);
   assert.equal(new Set(routes).size, routes.length);
 });
-test('only health and login routes are public', () => {
-  assert.deepEqual(collect(publicRoutes).sort(), ['GET /health/live', 'GET /health/ready', 'POST /api/auth/login']);
+test('only health, login and token-scoped installer routes are public', () => {
+  assert.deepEqual(collect(publicRoutes).sort(), ['GET /api/installer/session', 'GET /health/live', 'GET /health/ready', 'POST /api/auth/login', 'POST /api/installer/submit', 'PUT /api/installer/upload']);
+});
+test('installer routes reject missing link tokens through both prefixes', async () => {
+  const { app } = await import('../dist/app.js');
+  const server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    for (const [method, path] of [['GET','/installer/session'],['PUT','/installer/upload'],['POST','/installer/submit']]) for (const prefix of ['/api','/api/v1']) {
+      const response = await fetch(base + prefix + path, { method });
+      assert.equal(response.status, 401, `${method} ${prefix}${path}`);
+    }
+  } finally { await new Promise(resolve => server.close(resolve)); }
 });
 test('every protected route rejects unauthenticated requests through both API prefixes', async () => {
   const { app } = await import('../dist/app.js');

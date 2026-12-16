@@ -22,7 +22,7 @@ router.put('/api/cases/:id/documents/:type/content', express.raw({ type: ['image
 router.get('/api/cases/:id/uploads/pending', handlers.getApiCasesByidUploadsPending);
 router.post('/api/cases/:id/uploads', handlers.postApiCasesByidUploads);
 router.delete('/api/cases/:id/uploads/:uploadId', handlers.deleteApiCasesByidUploadsByuploadId);
-router.put('/api/cases/:id/uploads/:uploadId/content', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'], limit: '10mb' }), handlers.putApiCasesByidUploadsByuploadIdContent);
+router.put('/api/cases/:id/uploads/:uploadId/content', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'video/mp4', 'video/quicktime'], limit: '50mb' }), handlers.putApiCasesByidUploadsByuploadIdContent);
 router.get('/api/cases/:id/attachments/:attachmentId', handlers.getApiCasesByidAttachmentsByattachmentId);
 
 export default router;

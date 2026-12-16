@@ -16,11 +16,13 @@ import bankRoutes from './bank.routes.js';
 import documentRoutes from './documents.routes.js';
 import materialRoutes from './materials.routes.js';
 import queryRoutes from './queries.routes.js';
+import { installerPublicRoutes, installerStaffRoutes } from './installer.routes.js';
 
-// Only health and login may run without an authenticated Process Hub session.
+// Installer routes use a separate time-limited token; health and login also do not require a staff session.
 export const publicRoutes = express.Router();
 publicRoutes.use(healthRoutes);
 publicRoutes.use(publicAuthRoutes);
+publicRoutes.use(installerPublicRoutes);
 
 export const protectedRoutes = express.Router();
 protectedRoutes.use(sessionRoutes);
@@ -38,3 +40,4 @@ protectedRoutes.use(bankRoutes);
 protectedRoutes.use(documentRoutes);
 protectedRoutes.use(materialRoutes);
 protectedRoutes.use(queryRoutes);
+protectedRoutes.use(installerStaffRoutes);

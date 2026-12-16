@@ -105,5 +105,21 @@ try{
  const inverterSerial=await upload('VDR','INVERTER_SERIAL_PROOF');
  const dispatched=await stage('VDR','MATERIAL_DISPATCHED','Dispatch',[panelSerial,inverterSerial]);assert.equal(dispatched.status,200,JSON.stringify(dispatched.data));
  const dispatchedCase=await ProcessCaseModel.findById(item.id).lean();assert.ok(dispatchedCase.attachments.some(a=>a.kind==='PANEL_SERIAL_PROOF'&&a.key===panelSerial));assert.ok(dispatchedCase.attachments.some(a=>a.kind==='INVERTER_SERIAL_PROOF'&&a.key===inverterSerial));
+ for(const role of ['OH','AOH']) {
+  const notices=await req('/api/notifications',tokens[role]);assert.ok(notices.data.items.some(n=>n.caseId===item.id&&n.message==='Case status: material dispatched'),role);
+  const page=await req('/api/cases/page',tokens[role]);assert.ok(page.data.overviewStages.includes('MATERIAL_DISPATCHED'),role);
+  const view=await req(path,tokens[role]);assert.equal(view.status,200);for(const kind of ['PANEL_SERIAL_PROOF','INVERTER_SERIAL_PROOF']){const file=view.data.attachments.find(a=>a.kind===kind);assert.ok(file,role+kind);assert.equal((await req(`${path}/attachments/${file._id}`,tokens[role])).status,200);}
+ }
+
+ assert.equal((await stage('VDR','MATERIAL_UNLOADED','Unloaded')).status,400);
+ async function uploadUnloading(kind,type,body) {const registration=await req(`${path}/uploads`,tokens.VDR,{kind,contentType:type});assert.equal(registration.status,200,JSON.stringify(registration.data));const uploaded=await req(`${path}/uploads/${registration.data.uploadId}/content`,tokens.VDR,body,'PUT',type);assert.equal(uploaded.status,204,JSON.stringify(uploaded.data));return registration.data.key;}
+ const image=Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]);
+ const materialPhoto=await uploadUnloading('UNLOADED_MATERIAL_PHOTO','image/png',image);
+ const sitePhoto=await uploadUnloading('UNLOADED_SITE_PHOTO','image/png',image);
+ assert.equal((await stage('VDR','MATERIAL_UNLOADED','Unloaded',[materialPhoto,sitePhoto])).status,400);
+ const video=await uploadUnloading('UNLOADING_VIDEO','video/mp4',Buffer.from([0,0,0,16,102,116,121,112,105,115,111,109,0,0,0,0]));
+ const unloaded=await stage('VDR','MATERIAL_UNLOADED','Unloaded',[materialPhoto,sitePhoto,video]);assert.equal(unloaded.status,200,JSON.stringify(unloaded.data));
+ for(const role of ['OH','AOH','VDR']) {const page=await req('/api/cases/page',tokens[role]);assert.ok(page.data.overviewStages.includes('MATERIAL_UNLOADED'),role);}
+ for(const role of ['OH','AOH']) {const notices=await req('/api/notifications',tokens[role]);assert.ok(notices.data.items.some(n=>n.caseId===item.id&&n.message==='Case status: material unloaded'),role);const view=await req(path,tokens[role]);for(const kind of ['UNLOADED_MATERIAL_PHOTO','UNLOADED_SITE_PHOTO','UNLOADING_VIDEO']){const file=view.data.attachments.find(a=>a.kind===kind);assert.ok(file,role+kind);assert.equal((await req(`${path}/attachments/${file._id}`,tokens[role])).status,200);}}
  console.log('Bank survey, sanction and disbursement workflow passed');
 }finally{if(server)await new Promise(resolve=>server.close(resolve));await disconnectDatabase()}
