@@ -14,7 +14,7 @@ import { ProcessCaseModel } from '../process/process-case.model.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
 import { type ProcessRole } from '../process/roles.js';
 import { availableTransitions,type ProcessStatus } from '../process/workflow.js';
-import { actor,assistantDispatchReviewReady,bankApprovalVerified,vendorQuotationVerified,currentDisbursementProof,disbursementProofVerified,caseResponse,dateOnly,documentReadiness,fail,getCase,id,notifyCase,populateCustomers,requireRole,resolveActivityNames,text } from './api.shared.js';
+import { availableCaseActions,actor,assistantDispatchReviewReady,bankApprovalVerified,vendorQuotationVerified,currentDisbursementProof,disbursementProofVerified,caseResponse,dateOnly,documentReadiness,fail,getCase,id,notifyCase,populateCustomers,requireRole,resolveActivityNames,text } from './api.shared.js';
 
 export const getApiCases: RequestHandler = async (req, res) => {
   const rows = await ProcessCaseModel.find(caseReadVisibility(actor(req).role, actor(req).id)).select(actor(req).role === 'VDR' ? 'customer customerSource status updatedAt assignedAE' : 'customer customerSource status subsidy.status updatedAt assignedAE').sort({ updatedAt: -1 }).limit(200).lean();
@@ -82,12 +82,13 @@ export const getApiCasesPage: RequestHandler = async (req, res) => {
   const total = stage ? stageCounts.find(row => row.status === stage)?.count ?? 0 : stageCounts.reduce((sum, row) => sum + row.count, 0);
   if (stage) filter.$and = [...((filter.$and as Record<string, unknown>[] | undefined) ?? []), { status: stage }];
   if (cursor) filter.$or = [{ updatedAt: { $lt: cursor.updatedAt } }, { updatedAt: cursor.updatedAt, _id: { $lt: cursor.id } }];
-  const showBankAssignments = ['BH', 'ABDH', 'DISCOM'].includes(actor(req).role);
-  const fields = actor(req).role === 'VDR' ? 'customer customerSource status updatedAt assignedAE' : `customer customerSource status subsidy.status updatedAt assignedAE${showBankAssignments ? ' bankAssignee bankAssigneeRole' : ''}`;
+  const showAssignments = ['BH', 'ABDH', 'DISCOM'].includes(actor(req).role);
+  const showMeterAssignee = ['OH', 'AOH'].includes(actor(req).role);
+  const fields = actor(req).role === 'VDR' ? 'customer customerSource status updatedAt assignedAE' : `customer customerSource status subsidy.status updatedAt assignedAE${showAssignments ? ' bankAssignee bankAssigneeRole discomAssignee discomAssigneeRole' : ''}${showMeterAssignee ? ' generationMeterAssignee' : ''}`;
   const rows = await ProcessCaseModel.find(filter).select(fields).sort({ updatedAt: -1, _id: -1 }).limit(limit + 1).lean();
   const hasMore = rows.length > limit;
   const items = rows.slice(0, limit);
-  await Promise.all([populateCustomers(items), ProcessCaseModel.populate(items, [{ path: 'assignedAE', select: 'name' }, ...(showBankAssignments ? [{ path: 'bankAssignee', select: 'name role' }] : [])])]);
+  await Promise.all([populateCustomers(items), ProcessCaseModel.populate(items, [{ path: 'assignedAE', select: 'name' }, ...(showAssignments ? [{ path: 'bankAssignee', select: 'name role' }, { path: 'discomAssignee', select: 'name role' }] : []), ...(showMeterAssignee ? [{ path: 'generationMeterAssignee', select: 'name' }] : [])])]);
   const last = items[items.length - 1];
   const nextCursor = hasMore && last?.updatedAt ? encodeCaseCursor(last.updatedAt, last._id) : null;
   res.json({ items, nextCursor, total, stageCounts, visibleStages: visibleCaseStages(actor(req).role, actor(req).id).filter(s=>!allowedStages||allowedStages.includes(s)), overviewStages: overviewCaseStages(actor(req).role, actor(req).id).filter(s=>!allowedStages||allowedStages.includes(s)) });
@@ -135,19 +136,18 @@ export const postApiCases: RequestHandler = async (req, res) => {
 
 export const getApiCasesByid: RequestHandler = async (req, res) => {
   const item = await getCase(req), user = actor(req);
-  const assigned = isAssigned(user.role, user.id, item);
-  const outstanding = (item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0)) > verifiedPaise(item.disbursements);
+  const actions = await availableCaseActions(item, user);
   const adminView = ['MD', 'PC', 'AH', 'AE'].includes(user.role);
   const readiness = adminView ? await documentReadiness(item) : undefined;
   const customerFields = (adminView || user.role === 'ACCOUNTANT')
     ? 'customerName customerCode mobileNumber alternateNumber siteAddress requiredCapacityKW panelBrand panelQuantity panelCapacity panelTechnology rate batteryInverter directInverter systemType phase category paymentMode district state email remark coApplicantName coApplicantRelation editHistory __v'
     : 'customerName customerCode mobileNumber siteAddress requiredCapacityKW panelBrand panelQuantity panelCapacity panelTechnology batteryInverter directInverter systemType phase district state';
   await item.populate({ path: 'customer', model: item.customerSource === 'PROCESS' ? ProcessCustomerModel : CustomerModel, select: customerFields });
-  await item.populate(['assignedAE', 'assignedABDH', 'assignedBE', 'assignedAOH', 'assignedOE', 'assignedVendor', 'selectedVendor', 'assignedCP', 'assignedRM', 'bankAssignee', 'discomAssignee'].map(path => ({ path, select: path === 'selectedVendor' && ['OH', 'AOH', 'MD', 'PC'].includes(user.role) ? 'name role mobile' : 'name role' })));
+  await item.populate(['assignedAE', 'assignedABDH', 'assignedBE', 'assignedAOH', 'assignedOE', 'generationMeterAssignee', 'assignedVendor', 'selectedVendor', 'assignedCP', 'assignedRM', 'bankAssignee', 'discomAssignee'].map(path => ({ path, select: path === 'selectedVendor' && ['OH', 'AOH', 'MD', 'PC'].includes(user.role) ? 'name role mobile' : 'name role' })));
   await item.populate('history.actor', 'name role');
   if (['MD', 'PC', 'BH', 'ABDH', 'DISCOM', 'BE', 'VDR', 'ACCOUNTANT'].includes(user.role)) await item.populate(['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: path === 'selectedVendor' && ['OH', 'AOH', 'MD', 'PC'].includes(user.role) ? 'name role mobile' : 'name role' })));
   const result = await resolveActivityNames(caseResponse(item, user));
-  res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: (item.status === 'CUSTOMER_VERIFICATION_DONE' && (!item.assignedAE || !item.adminReview?.customerVerified) ? [] : availableTransitions(item.status as ProcessStatus, user.role, assigned, outstanding)).filter(to => (to !== 'SEND_TO_VENDOR' || assistantDispatchReviewReady(item)) && (to !== 'DISBURSEMENT_DONE' || disbursementProofVerified(item))) });
+  res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: actions.availableTransitions });
 };
 
 export const putApiCasesByidBankChecklist: RequestHandler = async (req, res) => {
@@ -224,7 +224,7 @@ export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
   };
   const rule = targetRoles[target]; if (!rule) return fail(400, 'Invalid assignment role');
   requireRole(user, 'MD', 'PC', ...rule.roles);
-  if (target === 'CP' && ['BH', 'ABDH', 'DISCOM'].includes(user.role) && !['BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'DISBURSEMENT_REJECTED', 'BANK_LOAN_DONE_WITH_NAME_CORRECTION', 'CORRECTION_DOCUMENT_REQUIRED', 'CORRECTION_DOCUMENT_PROVIDED', 'NAME_CORRECTION', 'NAME_CORRECTION_IN_PROCESS', 'NAME_CHANGE', 'NAME_DOCUMENT_SUBMITTED_TO_DISCOM', 'NAME_DOCUMENT_REQUIRED', 'NAME_DOCUMENT_PROVIDED', 'NAME_CHANGE_IN_PROCESS', 'DCR_DONE', 'NET_METERING_IN_PROCESS', 'NET_METERING_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED', 'INSPECTION_DONE', 'GENERATION_METER_ON'].includes(item.status)) fail(400, 'Channel Partner assignment by BDH is available at Bank Loan Online Done and for name requests');
+  if (target === 'CP' && ['BH', 'ABDH', 'DISCOM'].includes(user.role) && !['BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'DISBURSEMENT_REJECTED', 'BANK_LOAN_DONE_WITH_NAME_CORRECTION', 'CORRECTION_DOCUMENT_REQUIRED', 'CORRECTION_DOCUMENT_PROVIDED', 'NAME_CORRECTION', 'NAME_CORRECTION_IN_PROCESS', 'NAME_CHANGE', 'NAME_DOCUMENT_SUBMITTED_TO_DISCOM', 'NAME_DOCUMENT_REQUIRED', 'NAME_DOCUMENT_PROVIDED', 'NAME_CHANGE_IN_PROCESS', 'DCR_DONE', 'FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER', 'GENERATION_METER_ISSUED', 'GENERATION_METER_INSTALLATION_DONE', 'NET_METERING_IN_PROCESS', 'NET_METERING_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED', 'INSPECTION_DONE', 'GENERATION_METER_ON'].includes(item.status)) fail(400, 'Channel Partner assignment by BDH is available at Bank Loan Online Done and for name requests');
   if (target === 'AE' && ['ADMIN_REVIEW', 'QUOTATION_SENT'].includes(item.status)) fail(400, 'Complete customer verification after sending the quotation before assigning an admin executive');
   if (target === 'AE' && !item.adminReview?.customerVerified) fail(400, 'Verify the customer details before assigning an admin executive');
   const discomAssignment = panelStages.DISCOM.includes(item.status as ProcessStatus);
@@ -232,9 +232,12 @@ export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
   if (target === 'BE' && !discomAssignment && !bankApprovalVerified(item)) fail(400, 'BDH must verify the current Digital Approval Letter before assigning a BANK and DISCOM Executive');
   if (target === 'BE' && !discomAssignment && !['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status)) fail(400, 'Bank assignment is not available at this stage');
   if (target === 'AOH' && !['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE', 'MATERIAL_DISPATCHED', 'MATERIAL_UNLOADED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'INSTALLATION_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED'].includes(item.status)) fail(400, 'Assistant Operation Head assignment is unavailable at this stage');
-  if (target === 'OE' && !['MATERIAL_DISPATCHED', 'MATERIAL_UNLOADED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS'].includes(item.status)) fail(400, 'Assign an operation executive after material dispatch');
+  if (target === 'OE' && !['MATERIAL_DISPATCHED', 'MATERIAL_UNLOADED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'GENERATION_METER_ISSUED'].includes(item.status)) fail(400, 'Assign an operation executive after material dispatch');
   if (target === 'VDR' && (!['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(item.status) || verifiedPaise(item.disbursements) <= 0)) fail(400, 'Vendor assignment requires a verified disbursement');
-  const dcrAssignment = ['DCR_DONE', 'NET_METERING_IN_PROCESS', 'NET_METERING_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED', 'INSPECTION_DONE', 'GENERATION_METER_ON'].includes(item.status) && ['CP', 'BE'].includes(target) && ['BH', 'ABDH', 'DISCOM'].includes(user.role);
+  const dcrAssignment = ['DCR_DONE', 'FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER', 'GENERATION_METER_ISSUED', 'GENERATION_METER_INSTALLATION_DONE', 'NET_METERING_IN_PROCESS', 'NET_METERING_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED', 'INSPECTION_DONE', 'GENERATION_METER_ON'].includes(item.status) && ['CP', 'BE'].includes(target) && ['BH', 'ABDH', 'DISCOM'].includes(user.role);
+  const meterAssignment = target === 'OE' && item.status === 'GENERATION_METER_ISSUED';
+  if (meterAssignment && !['OH', 'AOH'].includes(user.role)) fail(403, 'Only OH or AOH can assign generation meter installation');
+  const discomTaskAssignment = discomAssignment && ['CP', 'BE'].includes(target) && ['BH', 'ABDH', 'DISCOM'].includes(user.role);
   if (dcrAssignment) {
     const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).select('state').lean() : await CustomerModel.findById(item.customer).select('state').lean();
     if (!customer) fail(400, 'Customer details are unavailable');
@@ -245,8 +248,8 @@ export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
   const assignee = await ProcessUserModel.findOne({ _id: userId, role: target as ProcessRole, isActive: true }).select('name').lean();
   if (!assignee) fail(400, 'An active user with the selected role is required');
   const bankAssignment = ['BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status) && ['CP', 'BE'].includes(target) && ['MD', 'PC', 'BH', 'ABDH', 'DISCOM'].includes(user.role);
-  const before = (bankAssignment ? item.bankAssignee : dcrAssignment ? item.discomAssignee : item[rule.field])?.toString();
-  const previousRole = bankAssignment ? item.bankAssigneeRole : dcrAssignment ? item.discomAssigneeRole : target;
+  const before = (bankAssignment ? item.bankAssignee : discomTaskAssignment ? item.discomAssignee : meterAssignment ? item.generationMeterAssignee : item[rule.field])?.toString();
+  const previousRole = bankAssignment ? item.bankAssigneeRole : discomTaskAssignment ? item.discomAssigneeRole : target;
   const reason = text(req.body?.reason, 1000);
   if (before && before !== userId && !reason) fail(400, 'A reason is required when reassigning');
   if (before === userId) return res.json(caseResponse(item, user));
@@ -254,7 +257,8 @@ export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
   if (bankAssignment) {
     item.set('bankAssignee', new Types.ObjectId(userId));
     item.set('bankAssigneeRole', target);
-  } else if (dcrAssignment) { item.set('discomAssignee', new Types.ObjectId(userId)); item.set('discomAssigneeRole', target); }
+  } else if (meterAssignment) item.set('generationMeterAssignee', new Types.ObjectId(userId));
+  else if (discomTaskAssignment) { item.set('discomAssignee', new Types.ObjectId(userId)); item.set('discomAssigneeRole', target); }
   else item.set(rule.field, new Types.ObjectId(userId));
   item.history.push({ kind: 'ASSIGNMENT', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, at: new Date(), remark: reason, before: { role: previousRole, userId: before, userName: before ? previousUser?.name || 'Unknown user' : 'Unassigned' }, after: { role: target, userId, userName: assignee.name } });
   notifyCase(item, `Case assigned to ${PROCESS_ROLE_LABELS[target as ProcessRole]}`, undefined, new Types.ObjectId(userId));

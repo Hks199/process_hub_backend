@@ -65,15 +65,16 @@ export const transitionCase: RequestHandler = async (req, res) => {
       minimumInstallationPhotos = Number(value);
     }
   }
+  if ((item.status === 'DCR_DONE' || item.status === 'FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER' || item.status === 'INSPECTION_DONE') && !(await availableCaseActions(item, user)).availableTransitions.includes(to)) fail(400, 'This transition is unavailable for the assigned user, case stage or customer state');
   try { validateTransition({ from: item.status as ProcessStatus, to, role: user.role, assigned, remark: text(req.body?.remark, 1000), utr: text(req.body?.utr, 100), loanAmount, disbursementAmount: amount, attachmentKeys: keys, minimumInstallationPhotos, hasOutstandingLoan: storedLoanPaise > totalPaidPaise }); }
   catch (error) { return fail(400, (error as Error).message); }
-  if (item.status === 'DCR_DONE' && to === 'NET_METERING_IN_PROCESS') {
+  if (item.status === 'DCR_DONE' && to === 'FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER') {
     const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).select('state').lean() : await CustomerModel.findById(item.customer).select('state').lean();
     if (!customer) fail(400, 'Customer details are unavailable');
     const state = (customer.state ?? '').toLowerCase().replace(/[^a-z]/g, '');
     const required = isChhattisgarh(customer.state) ? 'PPA_AGREEMENT' : ['odisha', 'orissa'].includes(state) ? 'ODISHA_INSPECTION_REPORT' : undefined;
     if (required && !item.documents.some(d => d.documentType === required && d.source === 'S3' && d.key && (required !== 'ODISHA_INSPECTION_REPORT' || d.mimeType === 'application/pdf'))) fail(400, 'Generate the required state document before continuing');
-    if (required && !item.discomAssignee) fail(400, 'Assign a Channel Partner or Bank and DISCOM Executive before continuing');
+    if (!item.discomAssignee) fail(400, 'Assign a Channel Partner or Bank and DISCOM Executive before continuing');
   }
   if (to === 'QUOTATION_SENT' && !item.documents.some(d => d.documentType === 'CUSTOMER_QUOTATION' && d.source === 'S3' && d.key)) fail(400, 'Generate a customer quotation before marking it sent');
   if (item.status === 'CUSTOMER_VERIFICATION_DONE' && ['LOGIN_DONE', 'NAME_CHANGE', 'NAME_CORRECTION'].includes(to) && (!item.adminReview?.customerVerified || !item.assignedAE)) fail(400, 'Verify customer details and assign an admin executive before continuing');

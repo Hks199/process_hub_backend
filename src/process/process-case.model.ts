@@ -26,6 +26,7 @@ const processCaseSchema = new Schema({
   discomAssigneeRole: { type: String, enum: ['CP', 'BE'] },
   assignedAOH: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   assignedOE: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
+  generationMeterAssignee: { type: Schema.Types.ObjectId, ref: 'ProcessUser', index: true },
   selectedVendor: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   assignedVendor: { type: Schema.Types.ObjectId, ref: 'ProcessUser' },
   materials: [{ name: { type: String, required: true }, quantity: { type: Number, required: true, min: 0 }, unit: String, specification: { type: String, maxlength: 300 }, brand: { type: String, maxlength: 120 }, remarks: { type: String, maxlength: 500 } }],

@@ -11,9 +11,9 @@ const objects=new Map(); s3.send=async command=>{if(command.constructor.name==='
 await connectDatabase();let server;
 try {
  const passwordHash=await bcrypt.hash('password-test-123',4),users={};
- for(const role of ['AH','BH','ABDH','CP','BE'])users[role]=await ProcessUserModel.create({name:role,email:`${role.toLowerCase()}@discom.test`,role,passwordHash});
+ for(const role of ['AH','BH','ABDH','CP','BE','VDR','OH','AOH','OE'])users[role]=await ProcessUserModel.create({name:role,email:`${role.toLowerCase()}@discom.test`,role,passwordHash});
  const other=await ProcessUserModel.create({name:'Other CP',email:'other@discom.test',role:'CP',passwordHash});
- async function create(name,state){const c=await ProcessCustomerModel.create({customerName:name,customerCode:name,mobileNumber:'9999999999',importKey:name,siteAddress:'Site <script>',district:'District',state,requiredCapacityKW:3,createdBy:users.AH.id});return ProcessCaseModel.create({customer:c.id,customerSource:'PROCESS',status:'DCR_DONE',assignedCP:other.id})}
+ async function create(name,state){const c=await ProcessCustomerModel.create({customerName:name,customerCode:name,mobileNumber:'9999999999',importKey:name,siteAddress:'Site <script>',district:'District',state,requiredCapacityKW:3,createdBy:users.AH.id});return ProcessCaseModel.create({customer:c.id,customerSource:'PROCESS',status:'DCR_DONE',assignedCP:other.id,assignedVendor:users.VDR.id})}
  const cg=await create('CG Customer','Chhattisgarh'),od=await create('Odisha Customer','Odisha');
  server=await new Promise(resolve=>{const listener=app.listen(0,'127.0.0.1',()=>resolve(listener))});const base=`http://127.0.0.1:${server.address().port}`;
  async function req(path,token,body,contentType){const response=await fetch(base+path,{method:contentType?'PUT':body?'POST':'GET',headers:{...(token?{Authorization:`Bearer ${token}`} : {}),...(body?{'Content-Type':contentType||'application/json'}:{})},...(body?{body:contentType?body:JSON.stringify(body)}:{})});return {status:response.status,data:await response.json().catch(()=>null)}}
@@ -30,7 +30,7 @@ try {
  const reportFile=[...objects.values()].find(o=>o.ContentType==='application/pdf');assert.ok(reportFile);assert.ok(reportFile.Body.toString().startsWith('%PDF-'));
  assert.equal((await req(`/api/cases/${cg.id}/assign`,tokens.BH,cpAssign)).status,200);
  assert.equal((await req(`/api/cases/${od.id}/assign`,tokens.ABDH,beAssign)).status,200);
- assert.equal((await req(`/api/cases/${od.id}/transition`,tokens.BE,{status:'NET_METERING_IN_PROCESS'})).status,200);
+ assert.equal((await req(`/api/cases/${od.id}/transition`,tokens.BE,{status:'FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER'})).status,200);
  const saved=await ProcessCaseModel.findById(cg.id).lean();assert.equal(saved.assignedCP.toString(),other.id);assert.equal(saved.discomAssignee.toString(),users.CP.id);
  for(const [item,role,doc] of [[cg,'CP',ppa],[od,'BE',report]]){const path=`/api/cases/${item.id}`;const page=await req('/api/cases/page?panel=DISCOM',tokens[role]);assert.ok(page.data.items.some(row=>row._id===item.id),role);const docs=await req(`${path}/documents`,tokens[role]);assert.ok(docs.data.some(d=>d._id===doc.data.documentId),role);assert.equal((await req(`${path}/documents/${doc.data.documentId}`,tokens[role])).status,200);const alerts=await req('/api/notifications',tokens[role]);assert.ok(alerts.data.items.some(n=>n.caseId===item.id&&n.message.includes('assigned')),role)}
  const download=await req(`/api/cases/${cg.id}/documents/${ppa.data.documentId}?download=1`,tokens.CP);assert.equal(download.status,200);assert.match(new URL(download.data.url).searchParams.get('response-content-disposition'),/^attachment;.*pdf/);
@@ -61,5 +61,70 @@ try {
  const later=await req(`/api/cases/${od.id}/assign`,tokens.BH,{...cpAssign,reason:'Reassign DISCOM task'});assert.equal(later.status,200,JSON.stringify(later.data));
  assert.equal((await req(`/api/cases/${od.id}/documents/${report.data.documentId}`,tokens.CP)).status,200);
  assert.equal((await req(`/api/cases/${od.id}/documents/${report.data.documentId}`,tokens.BE)).status,404);
+
+
+
+ // Each panel exposes its own assignment, including name-change DISCOM work.
+ const nameCase=await create('Name Change','Odisha'); nameCase.status='NAME_CHANGE'; nameCase.bankAssignee=users.BE.id; nameCase.bankAssigneeRole='BE'; await nameCase.save();
+ assert.equal((await req(`/api/cases/${nameCase.id}/assign`,tokens.ABDH,cpAssign)).status,200);
+ let panel=await req('/api/cases/page?panel=DISCOM',tokens.BH);
+ let row=panel.data.items.find(item=>item._id===nameCase.id); assert.equal(row.discomAssignee.name,'CP');assert.equal(row.discomAssigneeRole,'CP');assert.equal(row.bankAssignee.name,'BE');
+ assert.equal((await req(`/api/cases/${nameCase.id}/transition`,tokens.CP,{status:'NAME_DOCUMENT_SUBMITTED_TO_DISCOM'})).status,200);
+ assert.equal((await req(`/api/cases/${nameCase.id}/assign`,tokens.BH,{...beAssign,reason:'DISCOM reassignment'})).status,200);
+ panel=await req('/api/cases/page?panel=DISCOM',tokens.ABDH);row=panel.data.items.find(item=>item._id===nameCase.id);assert.equal(row.discomAssignee.name,'BE');assert.equal(row.discomAssigneeRole,'BE');
+ assert.notEqual((await req(`/api/cases/${nameCase.id}/transition`,tokens.CP,{status:'NAME_CHANGE_IN_PROCESS',remark:'Follow-up'})).status,200);
+ assert.equal((await req(`/api/cases/${nameCase.id}/transition`,tokens.BE,{status:'NAME_CHANGE_IN_PROCESS',remark:'Follow-up'})).status,200);
+ // The assigned executive records follow-up notes, inspection, and the state-specific outcome.
+ const fileStatus='FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER';
+ for (const role of ['OH','AOH','BH','BE','VDR']) {const page=await req('/api/cases/page',tokens[role]);assert.ok(!page.data.visibleStages.includes('GENERATION_METER_SENT_TO_OH'));assert.ok(!page.data.overviewStages.includes('GENERATION_METER_SENT_TO_OH'));}
+ assert.equal((await req(`/api/cases/${cg.id}/transition`,tokens.CP,{status:fileStatus})).status,404);
+ assert.equal((await req(`/api/cases/${cg.id}/transition`,tokens.BE,{status:fileStatus})).status,200);
+ assert.equal((await req(`/api/cases/${cg.id}/notes`,tokens.BE,{remark:'Followed up with DISCOM'})).status,201);
+ assert.equal((await req(`/api/cases/${cg.id}/transition`,tokens.BE,{status:'GENERATION_METER_ISSUED'})).status,400);
+ assert.equal((await req(`/api/cases/${cg.id}/transition`,tokens.BE,{status:'INSPECTION_DONE'})).status,200);
+ const cgDetail=await req(`/api/cases/${cg.id}`,tokens.BE); assert.deepEqual(cgDetail.data.availableTransitions,['GENERATION_METER_ISSUED']);
+ assert.equal((await req(`/api/cases/${cg.id}/transition`,tokens.BE,{status:'GENERATION_METER_INSTALLATION_DONE'})).status,400);
+ assert.equal((await req(`/api/cases/${cg.id}/transition`,tokens.BE,{status:'GENERATION_METER_ISSUED'})).status,200);
+ for(const role of ['VDR','OH','AOH']) {const alerts=await req('/api/notifications',tokens[role]);assert.ok(alerts.data.items.some(n=>n.caseId===cg.id&&n.message.includes('Generation meter issued')),role);assert.equal((await req(`/api/cases/${cg.id}`,tokens[role])).status,200,role)}
+ // Vendors can filter and see only their own issued-meter cases.
+ const vendorPage=await req('/api/cases/page?stage=GENERATION_METER_ISSUED',tokens.VDR);
+ assert.equal(vendorPage.status,200);assert.ok(vendorPage.data.visibleStages.includes('GENERATION_METER_ISSUED'));assert.ok(vendorPage.data.overviewStages.includes('GENERATION_METER_ISSUED'));assert.ok(vendorPage.data.items.some(row=>row._id===cg.id));
+ const otherVendor=await ProcessUserModel.create({name:'Other Vendor',email:'other-vendor@discom.test',role:'VDR',passwordHash});
+ const otherVendorToken=await login('other-vendor@discom.test');
+ const otherPage=await req('/api/cases/page?stage=GENERATION_METER_ISSUED',otherVendorToken);assert.equal(otherPage.status,200);assert.ok(!otherPage.data.items.some(row=>row._id===cg.id));assert.equal((await req(`/api/cases/${cg.id}`,otherVendorToken)).status,404);
+ // A previous solar installation assignment does not grant the meter task.
+ const meterCase=await ProcessCaseModel.findById(cg.id);meterCase.assignedOE=users.OE._id;await meterCase.save();
+ assert.equal((await req(`/api/cases/${cg.id}`,tokens.OE)).status,404);
+ assert.notEqual((await req(`/api/cases/${cg.id}/transition`,tokens.BE,{status:'GENERATION_METER_INSTALLATION_DONE'})).status,200);
+ const beforeMeterPage=await req('/api/cases/page?stage=GENERATION_METER_ISSUED',tokens.OH);assert.equal(beforeMeterPage.status,200);assert.ok(!beforeMeterPage.data.items.find(row=>row._id===cg.id).generationMeterAssignee);
+ assert.equal((await req(`/api/cases/${cg.id}/assign`,tokens.AOH,{role:'OE',userId:users.OE.id})).status,200);
+ for(const role of ['OH','AOH']) {const page=await req('/api/cases/page?stage=GENERATION_METER_ISSUED',tokens[role]);assert.equal(page.status,200);assert.equal(page.data.items.find(row=>row._id===cg.id).generationMeterAssignee.name,'OE');}
+ const vendorAfterAssign=await req('/api/cases/page?stage=GENERATION_METER_ISSUED',tokens.VDR);assert.equal(vendorAfterAssign.data.items.find(row=>row._id===cg.id).generationMeterAssignee,undefined);
+ const meterDetail=await req(`/api/cases/${cg.id}`,tokens.OE);assert.equal(meterDetail.status,200);assert.deepEqual(meterDetail.data.availableTransitions,['GENERATION_METER_INSTALLATION_DONE']);
+ const oeAlerts=await req('/api/notifications',tokens.OE);assert.ok(oeAlerts.data.items.some(n=>n.caseId===cg.id&&n.message.includes('assigned')));
+ assert.equal((await req(`/api/cases/${cg.id}/transition`,tokens.OE,{status:'GENERATION_METER_INSTALLATION_DONE'})).status,200);
+ assert.equal((await req(`/api/cases/${cg.id}`,tokens.OE)).status,200);
+
+ assert.equal((await req(`/api/cases/${od.id}/transition`,tokens.BE,{status:'INSPECTION_DONE'})).status,404);
+ assert.equal((await req(`/api/cases/${od.id}/transition`,tokens.CP,{status:'INSPECTION_DONE'})).status,200);
+ const odDetail=await req(`/api/cases/${od.id}`,tokens.CP);assert.deepEqual(odDetail.data.availableTransitions,['GENERATION_METER_INSTALLATION_DONE']);
+ assert.equal((await req(`/api/cases/${od.id}/transition`,tokens.CP,{status:'GENERATION_METER_ISSUED'})).status,400);
+ assert.equal((await req(`/api/cases/${od.id}/transition`,tokens.CP,{status:'GENERATION_METER_INSTALLATION_DONE'})).status,200);
+ // Assigned users see one PPA, preferring the newest PDF over older HTML records.
+ const duplicate=await create('PPA Duplicate','Chhattisgarh');
+ const one=await req(`/api/cases/${duplicate.id}/ppa`,tokens.BH,{city:'Raipur',bpNumber:'FIRST',agreementDate:'2026-12-16'});assert.equal(one.status,201);
+ const second=await req(`/api/cases/${duplicate.id}/ppa`,tokens.BH,{city:'Raipur',bpNumber:'SECOND',agreementDate:'2026-12-16'});assert.equal(second.status,201);
+ const storedDuplicate=await ProcessCaseModel.findById(duplicate.id);
+ storedDuplicate.documents.push({documentType:'PPA_AGREEMENT',source:'S3',key:'legacy.html',fileName:'Power Purchase Agreement.html',mimeType:'text/html',updatedBy:users.BH.id,updatedAt:new Date(Date.now()+10000)});await storedDuplicate.save();
+ assert.equal((await req(`/api/cases/${duplicate.id}/assign`,tokens.BH,cpAssign)).status,200);
+ const cpList=await req(`/api/cases/${duplicate.id}/documents`,tokens.CP);const cpPpas=cpList.data.filter(d=>d.documentType==='PPA_AGREEMENT');assert.equal(cpPpas.length,1);assert.equal(cpPpas[0]._id,second.data.documentId);
+ assert.equal((await req(`/api/cases/${duplicate.id}/assign`,tokens.BH,{...beAssign,reason:'Reassigned'})).status,200);
+ const beList=await req(`/api/cases/${duplicate.id}/documents`,tokens.BE);const bePpas=beList.data.filter(d=>d.documentType==='PPA_AGREEMENT');assert.equal(bePpas.length,1);assert.equal(bePpas[0]._id,second.data.documentId);
+ assert.equal((await ProcessCaseModel.findById(duplicate.id)).documents.filter(d=>d.documentType==='PPA_AGREEMENT').length,3);
+ // A case that only has a legacy HTML agreement remains usable.
+ const onlyOld=await create('PPA Legacy Only','Chhattisgarh');
+ onlyOld.documents.push({documentType:'PPA_AGREEMENT',source:'S3',key:'only-legacy.html',fileName:'Power Purchase Agreement.html',mimeType:'text/html',updatedBy:users.BH.id,updatedAt:new Date()});await onlyOld.save();
+ assert.equal((await req(`/api/cases/${onlyOld.id}/assign`,tokens.BH,cpAssign)).status,200);
+ const legacyList=await req(`/api/cases/${onlyOld.id}/documents`,tokens.CP);assert.equal(legacyList.data.filter(d=>d.documentType==='PPA_AGREEMENT').length,1);
  console.log('DISCOM state documents, prerequisites, assignments, access and notifications passed');
 } finally {if(server)await new Promise(resolve=>server.close(resolve));await disconnectDatabase()}

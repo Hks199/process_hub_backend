@@ -8,6 +8,7 @@ import { CustomerModel } from '../models/customer.model.js';
 import { ProcessCustomerModel } from '../models/process-customer.model.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
 import { caseReadVisibility,caseVisibility,isAssigned } from '../process/access.js';
+import { isChhattisgarh } from '../process/ppa.js';
 import { bankDocumentReadiness } from '../process/document-readiness.js';
 import { loanSummary,toPaise,verifiedPaise } from '../process/money.js';
 import { ProcessCaseModel } from '../process/process-case.model.js';
@@ -147,6 +148,14 @@ export function notifyCase(item: Awaited<ReturnType<typeof getCase>>, message: s
 }
 
 export function notifyTransition(item: Awaited<ReturnType<typeof getCase>>, status: ProcessStatus, from?: ProcessStatus, remark?: string) {
+  if (status === 'GENERATION_METER_INSTALLATION_DONE' && from === 'GENERATION_METER_ISSUED') {
+    notifyCase(item, 'Generation meter installation completed', 'OH');
+    return;
+  }
+  if (status === 'GENERATION_METER_ISSUED') {
+    notifyCase(item, 'Generation meter issued; vendor and operations follow-up required', 'OH', item.assignedVendor ?? item.selectedVendor ?? undefined);
+    return;
+  }
   const returningName = (from === 'NAME_MODIFICATION_DONE' && status === 'NAME_CHANGE') || (from === 'NAME_CORRECTION_DONE' && status === 'NAME_CORRECTION');
   if (returningName) {
     const kind = status === 'NAME_CHANGE' ? 'Name change' : 'Name correction';
@@ -159,7 +168,7 @@ export function notifyTransition(item: Awaited<ReturnType<typeof getCase>>, stat
     const correction = status.startsWith('CORRECTION_'); const required = status.endsWith('_REQUIRED');
     const message = required ? `${correction ? 'Name correction' : 'Name change'}: document required: ${remark ?? ''}`.slice(0, 160) : `${correction ? 'Name correction' : 'Name change'}: requested document provided`;
     notifyCase(item, message, 'DISCOM');
-    if (status === 'NAME_DOCUMENT_PROVIDED' || status === 'CORRECTION_DOCUMENT_PROVIDED') for (const targetUser of [item.assignedCP, item.assignedBE]) if (targetUser) item.notifications.push({ targetUser, message, createdAt: new Date(), readBy: [] });
+    if (status === 'NAME_DOCUMENT_PROVIDED' || status === 'CORRECTION_DOCUMENT_PROVIDED') for (const targetUser of [item.discomAssignee ?? item.assignedCP, ...(item.discomAssignee ? [] : [item.assignedBE])]) if (targetUser) item.notifications.push({ targetUser, message, createdAt: new Date(), readBy: [] });
     return;
   }
   if (status === 'DISBURSEMENT_DONE' && item.status === 'DISBURSEMENT_DONE') {
@@ -246,7 +255,17 @@ export function assistantDispatchReviewReady(item: Awaited<ReturnType<typeof get
 
 export async function availableCaseActions(item: Awaited<ReturnType<typeof getCase>>, user: Actor) {
   const outstanding = (item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0)) > verifiedPaise(item.disbursements);
-  const actions = (item.status === 'CUSTOMER_VERIFICATION_DONE' && (!item.assignedAE || !item.adminReview?.customerVerified) ? [] : availableTransitions(item.status as ProcessStatus, user.role, isAssigned(user.role, user.id, item), outstanding)).filter(to => (to !== 'SEND_TO_VENDOR' || assistantDispatchReviewReady(item)) && (to !== 'DISBURSEMENT_DONE' || disbursementProofVerified(item)));
+  let actions = (item.status === 'CUSTOMER_VERIFICATION_DONE' && (!item.assignedAE || !item.adminReview?.customerVerified) ? [] : availableTransitions(item.status as ProcessStatus, user.role, isAssigned(user.role, user.id, item), outstanding)).filter(to => (to !== 'SEND_TO_VENDOR' || assistantDispatchReviewReady(item)) && (to !== 'DISBURSEMENT_DONE' || disbursementProofVerified(item)));
+  const newInspection = item.status === 'INSPECTION_DONE' && item.history.some(h => h.kind === 'STATUS' && h.toStatus === 'INSPECTION_DONE' && h.fromStatus === 'FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER');
+  const newFlow = item.status === 'DCR_DONE' || item.status === 'FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER' || newInspection;
+  if (newFlow) {
+    if (!['CP', 'BE'].includes(user.role) || !item.discomAssignee || item.discomAssigneeRole !== user.role || item.discomAssignee.toString() !== user.id) actions = [];
+    if (newInspection && actions.length) {
+      const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).select('state').lean() : await CustomerModel.findById(item.customer).select('state').lean();
+      const state = customer?.state?.trim();
+      actions = actions.filter(to => !!state && to === (isChhattisgarh(state) ? 'GENERATION_METER_ISSUED' : 'GENERATION_METER_INSTALLATION_DONE'));
+    }
+  } else if (item.status === 'INSPECTION_DONE') actions = actions.filter(to => !['GENERATION_METER_ISSUED', 'GENERATION_METER_INSTALLATION_DONE'].includes(to));
   const bankStage = ['BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status);
   const assignmentIssue = bankStage && ['CP', 'BE'].includes(user.role) && !isAssigned(user.role, user.id, item) ? (!item.bankAssignee ? 'BANK_ASSIGNMENT_REQUIRED' : 'BANK_ASSIGNED_TO_OTHER') : undefined;
   return { caseId: item.id, status: item.status, version: item.__v ?? 0, availableTransitions: actions, ...(assignmentIssue ? { assignmentIssue } : {}), currentDepartments: currentDepartments(item.status as ProcessStatus, outstanding), responsibleRoles: currentResponsibleRoles(item.status as ProcessStatus, outstanding) };

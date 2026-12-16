@@ -7,6 +7,12 @@ import { matchesFileSignature } from '../dist/process/file-signature.js';
 import { parseMeteringDetails } from '../dist/process/metering.js';
 import { parseSubsidyDetails } from '../dist/process/subsidy.js';
 
+test('removed meter handover stage is not offered, while historical cases remain actionable', () => {
+  assert.ok(!availableTransitions('NET_METERING_DONE', 'BH', true, false).includes('GENERATION_METER_SENT_TO_OH'));
+  assert.ok(availableTransitions('NET_METERING_DONE', 'BH', true, false).includes('GENERATION_METER_INSTALLED'));
+  assert.ok(availableTransitions('GENERATION_METER_SENT_TO_OH', 'OH', true, false).includes('GENERATION_METER_INSTALLED'));
+});
+
 test('subsidy details are stage-bound and amounts use exact paise', () => {
   assert.equal(parseSubsidyDetails('SENT_FOR_SUBSIDY', { expectedAmount: '45.50' }).expectedAmountPaise, 4550);
   assert.throws(() => parseSubsidyDetails('SUBSIDY_DONE', { expectedAmount: '10' }));
@@ -112,7 +118,7 @@ test('case visibility restricts executives to their own assignments and relevant
 test('visible stages follow role-based case visibility', () => {
   for (const role of ['BE', 'OH', 'OE', 'VDR']) {
     const scope = caseVisibility(role, 'aaaaaaaaaaaaaaaaaaaaaaaa');
-    assert.deepEqual(visibleCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').slice().sort(), scope.status.$in.filter(stage => !['BANK_LOAN', 'MATERIAL_NOT_AVAILABLE', 'SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(stage)).slice().sort());
+    assert.deepEqual(visibleCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').slice().sort(), (scope.status?.$in ?? scope.$and[0].$or.flatMap(branch => branch.status.$in)).filter(stage => !['BANK_LOAN', 'MATERIAL_NOT_AVAILABLE', 'GENERATION_METER_SENT_TO_OH', 'SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(stage)).slice().sort());
   }
   assert.ok(visibleCaseStages('AE', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('INSTALLATION_DONE'));
   assert.ok(visibleCaseStages('MD', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('ADMIN_REVIEW'));
@@ -125,7 +131,11 @@ test('visible stages follow role-based case visibility', () => {
 });
 
 test('workflow overview stages follow role responsibilities while preserving case visibility', () => {
-  for (const role of ['MD', 'PC']) assert.deepEqual(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa'), visibleCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa'));
+  for (const role of ['MD', 'PC', 'BH', 'ABDH', 'BE', 'OH', 'AOH', 'CP', 'VDR']) {
+    assert.ok(!overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('NET_METERING_IN_PROCESS'));
+    assert.ok(!overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('NET_METERING_DONE'));
+  }
+  for (const role of ['MD', 'PC']) assert.deepEqual(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa'), visibleCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').filter(stage => !['NET_METERING_IN_PROCESS', 'NET_METERING_DONE'].includes(stage)));
   assert.ok(overviewCaseStages('AH', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('ADMIN_REVIEW'));
   assert.ok(!overviewCaseStages('AH', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('MATERIAL_DISPATCHED'));
   assert.ok(overviewCaseStages('AE', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('NAME_MODIFICATION_DONE'));
