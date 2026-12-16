@@ -11,7 +11,7 @@ const objects=new Map(); s3.send=async command=>{if(command.constructor.name==='
 await connectDatabase();let server;
 try {
  const passwordHash=await bcrypt.hash('password-test-123',4),users={};
- for(const role of ['AH','BH','ABDH','CP','BE','VDR','OH','AOH','OE'])users[role]=await ProcessUserModel.create({name:role,email:`${role.toLowerCase()}@discom.test`,role,passwordHash});
+ for(const role of ['AH','AE','BH','ABDH','CP','RM','BE','VDR','OH','AOH','OE'])users[role]=await ProcessUserModel.create({name:role,email:`${role.toLowerCase()}@discom.test`,role,passwordHash});
  const other=await ProcessUserModel.create({name:'Other CP',email:'other@discom.test',role:'CP',passwordHash});
  async function create(name,state){const c=await ProcessCustomerModel.create({customerName:name,customerCode:name,mobileNumber:'9999999999',importKey:name,siteAddress:'Site <script>',district:'District',state,requiredCapacityKW:3,createdBy:users.AH.id});return ProcessCaseModel.create({customer:c.id,customerSource:'PROCESS',status:'DCR_DONE',assignedCP:other.id,assignedVendor:users.VDR.id})}
  const cg=await create('CG Customer','Chhattisgarh'),od=await create('Odisha Customer','Odisha');
@@ -19,6 +19,15 @@ try {
  async function req(path,token,body,contentType){const response=await fetch(base+path,{method:contentType?'PUT':body?'POST':'GET',headers:{...(token?{Authorization:`Bearer ${token}`} : {}),...(body?{'Content-Type':contentType||'application/json'}:{})},...(body?{body:contentType?body:JSON.stringify(body)}:{})});return {status:response.status,data:await response.json().catch(()=>null)}}
  async function login(email){const response=await req('/api/auth/login',null,{email,password:'password-test-123'});assert.equal(response.status,200);return response.data.token}
  const tokens={};for(const role of Object.keys(users))tokens[role]=await login(`${role.toLowerCase()}@discom.test`);tokens.other=await login('other@discom.test');
+ const quoteCase=await create('Quotation Assignment','Odisha');quoteCase.status='ADMIN_REVIEW';await quoteCase.save();
+ assert.equal((await req(`/api/cases/${quoteCase.id}/assign`,tokens.AH,{role:'AE',userId:users.AE.id})).status,400);
+ quoteCase.status='QUOTATION_SENT';await quoteCase.save();
+ for(const role of ['CP','RM'])assert.equal((await req(`/api/cases/${quoteCase.id}/assign`,tokens.AH,{role,userId:users[role].id})).status,400);
+ assert.equal((await req(`/api/cases/${quoteCase.id}/assign`,tokens.AH,{role:'AE',userId:users.AE.id})).status,200);
+ assert.equal((await req(`/api/cases/${quoteCase.id}`,tokens.AE)).status,200);
+ assert.equal((await req(`/api/cases/${quoteCase.id}/transition`,tokens.AE,{status:'LOGIN_DONE'})).status,400);
+ assert.equal((await req(`/api/cases/${quoteCase.id}/transition`,tokens.AH,{status:'CUSTOMER_VERIFICATION_DONE'})).status,200);
+ const quoteDetail=await req(`/api/cases/${quoteCase.id}`,tokens.AE);assert.ok(quoteDetail.data.availableTransitions.includes('LOGIN_DONE'));
  const cpAssign={role:'CP',userId:users.CP.id};const beAssign={role:'BE',userId:users.BE.id};
  assert.equal((await req(`/api/cases/${cg.id}/assign`,tokens.BH,cpAssign)).status,400);
  assert.equal((await req(`/api/cases/${cg.id}/transition`,tokens.BH,{status:'NET_METERING_IN_PROCESS'})).status,400);
