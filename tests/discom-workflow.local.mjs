@@ -27,6 +27,8 @@ try {
  assert.equal((await req(`/api/cases/${quoteCase.id}`,tokens.AE)).status,200);
  assert.equal((await req(`/api/cases/${quoteCase.id}/transition`,tokens.AE,{status:'LOGIN_DONE'})).status,400);
  assert.equal((await req(`/api/cases/${quoteCase.id}/transition`,tokens.AH,{status:'CUSTOMER_VERIFICATION_DONE'})).status,200);
+ for(const role of ['CP','RM'])assert.equal((await req(`/api/cases/${quoteCase.id}/assign`,tokens.AH,{role,userId:users[role].id})).status,400);
+ assert.equal((await req(`/api/cases/${quoteCase.id}/assign`,tokens.AH,{role:'AE',userId:users.AE.id})).status,200);
  const quoteDetail=await req(`/api/cases/${quoteCase.id}`,tokens.AE);assert.ok(quoteDetail.data.availableTransitions.includes('LOGIN_DONE'));
  const cpAssign={role:'CP',userId:users.CP.id};const beAssign={role:'BE',userId:users.BE.id};
  assert.equal((await req(`/api/cases/${cg.id}/assign`,tokens.BH,cpAssign)).status,400);
