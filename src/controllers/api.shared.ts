@@ -53,9 +53,8 @@ export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Ac
   if (!['MD', 'PC', 'AH', 'AE', 'BH', 'ABDH', 'DISCOM', 'BE', 'CP'].includes(user.role)) delete (result as { bankApprovalChecklist?: unknown }).bankApprovalChecklist;
   if (!['MD', 'PC', 'AH', 'AE', 'BH', 'ABDH', 'DISCOM', 'BE', 'CP'].includes(user.role)) delete (result as { vendorQuotationReview?: unknown }).vendorQuotationReview;
   if (user.role === 'VDR' && result.dispatchReview) delete (result.dispatchReview as { conversationNotes?: string }).conversationNotes;
-  // Bank and admin executives do not need installation photographs or DCR files.
   if (user.role === 'VDR') result.attachments = result.attachments.filter(attachment => ['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].includes(attachment.kind)) as typeof result.attachments;
-  else if (!['MD', 'PC', 'AH', 'OH', 'AOH', 'OE', 'DISCOM', 'BH', 'ABDH'].includes(user.role)) result.attachments.splice(0);
+  else if (!['MD', 'PC', 'AH', 'AE', 'OH', 'AOH', 'OE', 'DISCOM', 'BH', 'ABDH'].includes(user.role)) result.attachments.splice(0);
   for (const attachment of result.attachments) delete (attachment as { key?: string }).key;
   const canViewBank = ['MD', 'PC', 'AH', 'BH', 'ABDH', 'DISCOM', 'BE', 'CP', 'ACCOUNTANT'].includes(user.role);
   const canViewAdmin = ['MD', 'PC', 'AH', 'AE'].includes(user.role);
@@ -148,7 +147,7 @@ export function notifyCase(item: Awaited<ReturnType<typeof getCase>>, message: s
 }
 
 export function notifyTransition(item: Awaited<ReturnType<typeof getCase>>, status: ProcessStatus, from?: ProcessStatus, remark?: string) {
-  if (status === 'GENERATION_METER_INSTALLATION_DONE' && from === 'GENERATION_METER_ISSUED') {
+  if (status === 'GENERATION_METER_INSTALLATION_DONE') {
     notifyCase(item, 'Generation meter installation completed', 'OH');
     return;
   }

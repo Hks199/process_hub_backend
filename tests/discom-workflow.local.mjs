@@ -30,6 +30,13 @@ try {
  for(const role of ['CP','RM'])assert.equal((await req(`/api/cases/${quoteCase.id}/assign`,tokens.AH,{role,userId:users[role].id})).status,400);
  assert.equal((await req(`/api/cases/${quoteCase.id}/assign`,tokens.AH,{role:'AE',userId:users.AE.id})).status,200);
  const quoteDetail=await req(`/api/cases/${quoteCase.id}`,tokens.AE);assert.ok(quoteDetail.data.availableTransitions.includes('LOGIN_DONE'));
+ // Admin Head and the assigned Admin Executive can open case documents after bank loan submission.
+ const adminDocs=await ProcessCaseModel.findById(quoteCase.id);adminDocs.status='BANK_LOAN_DONE';
+ for(const type of ['DIGITAL_APPROVAL_LETTER_AND_QUOTATION','VENDOR_QUOTATION','PPA_AGREEMENT'])adminDocs.documents.push({documentType:type,source:'S3',key:`test/${type}.pdf`,fileName:`${type}.pdf`,mimeType:'application/pdf',updatedBy:users.AH.id,updatedAt:new Date()});
+ adminDocs.documents.push({documentType:'DISBURSEMENT_PROOF',source:'S3',key:'test/proof.pdf',fileName:'proof.pdf',mimeType:'application/pdf',updatedBy:users.AH.id,updatedAt:new Date()});
+ adminDocs.attachments.push({kind:'DCR_CERTIFICATE',key:'test/dcr.pdf',uploadedBy:users.AH.id,uploadedAt:new Date()});await adminDocs.save();
+ for(const role of ['AH','AE']) {const listed=await req(`/api/cases/${quoteCase.id}/documents`,tokens[role]);assert.equal(listed.status,200);for(const type of ['DIGITAL_APPROVAL_LETTER_AND_QUOTATION','VENDOR_QUOTATION','PPA_AGREEMENT']) {const doc=listed.data.find(d=>d.documentType===type);assert.ok(doc,role+' '+type);assert.equal((await req(`/api/cases/${quoteCase.id}/documents/${doc._id}`,tokens[role])).status,200);}assert.ok(!listed.data.some(d=>d.documentType==='DISBURSEMENT_PROOF'));const detail=await req(`/api/cases/${quoteCase.id}`,tokens[role]);assert.equal(detail.data.attachments.length,1);assert.equal((await req(`/api/cases/${quoteCase.id}/attachments/${detail.data.attachments[0]._id}`,tokens[role])).status,200);}
+ const otherAE=await ProcessUserModel.create({name:'Other AE',email:'other-ae@discom.test',role:'AE',passwordHash});const otherAEToken=await login('other-ae@discom.test');assert.equal((await req(`/api/cases/${quoteCase.id}/documents`,otherAEToken)).status,404);
  const cpAssign={role:'CP',userId:users.CP.id};const beAssign={role:'BE',userId:users.BE.id};
  assert.equal((await req(`/api/cases/${cg.id}/assign`,tokens.BH,cpAssign)).status,400);
  assert.equal((await req(`/api/cases/${cg.id}/transition`,tokens.BH,{status:'NET_METERING_IN_PROCESS'})).status,400);
@@ -114,13 +121,22 @@ try {
  const meterDetail=await req(`/api/cases/${cg.id}`,tokens.OE);assert.equal(meterDetail.status,200);assert.deepEqual(meterDetail.data.availableTransitions,['GENERATION_METER_INSTALLATION_DONE']);
  const oeAlerts=await req('/api/notifications',tokens.OE);assert.ok(oeAlerts.data.items.some(n=>n.caseId===cg.id&&n.message.includes('assigned')));
  assert.equal((await req(`/api/cases/${cg.id}/transition`,tokens.OE,{status:'GENERATION_METER_INSTALLATION_DONE'})).status,200);
- assert.equal((await req(`/api/cases/${cg.id}`,tokens.OE)).status,200);
+ const installedCg=await req(`/api/cases/${cg.id}`,tokens.OE);assert.equal(installedCg.status,200);assert.deepEqual(installedCg.data.availableTransitions,['INVERTER_ON']);
+ assert.notEqual((await req(`/api/cases/${cg.id}/transition`,tokens.BE,{status:'INVERTER_ON'})).status,200);
+ assert.equal((await req(`/api/cases/${cg.id}/transition`,tokens.OE,{status:'INVERTER_ON'})).status,200);assert.equal((await req(`/api/cases/${cg.id}`,tokens.OE)).status,200);
 
  assert.equal((await req(`/api/cases/${od.id}/transition`,tokens.BE,{status:'INSPECTION_DONE'})).status,404);
  assert.equal((await req(`/api/cases/${od.id}/transition`,tokens.CP,{status:'INSPECTION_DONE'})).status,200);
  const odDetail=await req(`/api/cases/${od.id}`,tokens.CP);assert.deepEqual(odDetail.data.availableTransitions,['GENERATION_METER_INSTALLATION_DONE']);
  assert.equal((await req(`/api/cases/${od.id}/transition`,tokens.CP,{status:'GENERATION_METER_ISSUED'})).status,400);
  assert.equal((await req(`/api/cases/${od.id}/transition`,tokens.CP,{status:'GENERATION_METER_INSTALLATION_DONE'})).status,200);
+ for(const role of ['OH','AOH']) {const odAlerts=await req('/api/notifications',tokens[role]);assert.ok(odAlerts.data.items.some(n=>n.caseId===od.id&&n.message.includes('Generation meter installation completed')),role);assert.equal((await req(`/api/cases/${od.id}`,tokens[role])).status,200,role);}
+ assert.equal((await req(`/api/cases/${od.id}/transition`,tokens.OE,{status:'INVERTER_ON'})).status,404);
+ assert.equal((await req(`/api/cases/${od.id}/assign`,tokens.AOH,{role:'OE',userId:users.OE.id})).status,200);
+ const odOeAlerts=await req('/api/notifications',tokens.OE);assert.ok(odOeAlerts.data.items.some(n=>n.caseId===od.id&&n.message.includes('assigned')));
+ const odOeCase=await req(`/api/cases/${od.id}`,tokens.OE);assert.deepEqual(odOeCase.data.availableTransitions,['INVERTER_ON']);
+ assert.equal((await req(`/api/cases/${od.id}/transition`,tokens.OE,{status:'INVERTER_ON'})).status,200);
+
  // Assigned users see one PPA, preferring the newest PDF over older HTML records.
  const duplicate=await create('PPA Duplicate','Chhattisgarh');
  const one=await req(`/api/cases/${duplicate.id}/ppa`,tokens.BH,{city:'Raipur',bpNumber:'FIRST',agreementDate:'2026-12-16'});assert.equal(one.status,201);

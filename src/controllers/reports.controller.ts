@@ -102,7 +102,7 @@ async function reportingFilter(req: Request, aggregate = false): Promise<Record<
     filters.push({ 'bankProgress.status': req.query.loan });
   }
   if (req.query.installation !== undefined) {
-    const stages: Record<string, string[]> = { HOLD: ['INSTALLATION_HOLD'], IN_PROCESS: ['INSTALLATION_IN_PROCESS'], DONE: ['INSTALLATION_DONE','DCR_DONE','FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER','GENERATION_METER_ISSUED','GENERATION_METER_INSTALLATION_DONE','NET_METERING_IN_PROCESS','NET_METERING_DONE','GENERATION_METER_SENT_TO_OH','GENERATION_METER_INSTALLED','INSPECTION_DONE','GENERATION_METER_ON','SENT_FOR_SUBSIDY','SUBSIDY_IN_PROCESS','SUBSIDY_DONE'] };
+    const stages: Record<string, string[]> = { HOLD: ['INSTALLATION_HOLD'], IN_PROCESS: ['INSTALLATION_IN_PROCESS'], DONE: ['INSTALLATION_DONE','DCR_DONE','FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER','GENERATION_METER_ISSUED','GENERATION_METER_INSTALLATION_DONE','INVERTER_ON','NET_METERING_IN_PROCESS','NET_METERING_DONE','GENERATION_METER_SENT_TO_OH','GENERATION_METER_INSTALLED','INSPECTION_DONE','GENERATION_METER_ON','SENT_FOR_SUBSIDY','SUBSIDY_IN_PROCESS','SUBSIDY_DONE'] };
     if (typeof req.query.installation !== 'string' || !Object.hasOwn(stages, req.query.installation)) fail(400, 'Invalid installation status');
     filters.push(req.query.installation === 'DONE' ? { $or: [{ status: { $in: stages.DONE } }, { history: { $elemMatch: { kind: 'STATUS', toStatus: 'INSTALLATION_DONE' } } }] } : { status: { $in: stages[req.query.installation] } });
   }

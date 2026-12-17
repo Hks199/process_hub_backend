@@ -54,7 +54,7 @@ export const getCustomerPortal: RequestHandler = async (req, res) => {
   if (!item) return fail(404, 'Case not found');
   const bankStage = ['BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status);
   const roles = currentResponsibleRoles(item.status, false).filter(role => !bankStage || (role !== 'CP' && role !== 'BE') || role === item.bankAssigneeRole);
-  const assignments: Partial<Record<ProcessRole, unknown>> = { AE: item.assignedAE, BH: item.assignedABDH, BE: item.assignedBE, OH: item.assignedAOH, OE: item.status === 'GENERATION_METER_ISSUED' ? item.generationMeterAssignee : item.assignedOE, CP: item.assignedCP, VDR: item.assignedVendor };
+  const assignments: Partial<Record<ProcessRole, unknown>> = { AE: item.assignedAE, BH: item.assignedABDH, BE: item.assignedBE, OH: item.assignedAOH, OE: ['GENERATION_METER_ISSUED', 'GENERATION_METER_INSTALLATION_DONE', 'INVERTER_ON'].includes(item.status) ? item.generationMeterAssignee : item.assignedOE, CP: item.assignedCP, VDR: item.assignedVendor };
   if (bankStage && item.bankAssignee && (item.bankAssigneeRole === 'CP' || item.bankAssigneeRole === 'BE')) assignments[item.bankAssigneeRole] = item.bankAssignee;
   // Heads are team-level contacts when no individual head was assigned to the case.
   const teamRoles: Partial<Record<ProcessRole, ProcessRole[]>> = { AH: ['AH'], BH: ['BH', 'ABDH'], OH: ['OH', 'AOH'] };

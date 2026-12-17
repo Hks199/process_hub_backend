@@ -233,10 +233,10 @@ export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
   if (target === 'BE' && !discomAssignment && !bankApprovalVerified(item)) fail(400, 'BDH must verify the current Digital Approval Letter before assigning a BANK and DISCOM Executive');
   if (target === 'BE' && !discomAssignment && !['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status)) fail(400, 'Bank assignment is not available at this stage');
   if (target === 'AOH' && !['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE', 'MATERIAL_DISPATCHED', 'MATERIAL_UNLOADED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'INSTALLATION_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED'].includes(item.status)) fail(400, 'Assistant Operation Head assignment is unavailable at this stage');
-  if (target === 'OE' && !['MATERIAL_DISPATCHED', 'MATERIAL_UNLOADED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'GENERATION_METER_ISSUED'].includes(item.status)) fail(400, 'Assign an operation executive after material dispatch');
+  if (target === 'OE' && !['MATERIAL_DISPATCHED', 'MATERIAL_UNLOADED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'GENERATION_METER_ISSUED', 'GENERATION_METER_INSTALLATION_DONE'].includes(item.status)) fail(400, 'Assign an operation executive after material dispatch');
   if (target === 'VDR' && (!['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(item.status) || verifiedPaise(item.disbursements) <= 0)) fail(400, 'Vendor assignment requires a verified disbursement');
   const dcrAssignment = ['DCR_DONE', 'FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER', 'GENERATION_METER_ISSUED', 'GENERATION_METER_INSTALLATION_DONE', 'NET_METERING_IN_PROCESS', 'NET_METERING_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED', 'INSPECTION_DONE', 'GENERATION_METER_ON'].includes(item.status) && ['CP', 'BE'].includes(target) && ['BH', 'ABDH', 'DISCOM'].includes(user.role);
-  const meterAssignment = target === 'OE' && item.status === 'GENERATION_METER_ISSUED';
+  const meterAssignment = target === 'OE' && ['GENERATION_METER_ISSUED', 'GENERATION_METER_INSTALLATION_DONE'].includes(item.status);
   if (meterAssignment && !['OH', 'AOH'].includes(user.role)) fail(403, 'Only OH or AOH can assign generation meter installation');
   const discomTaskAssignment = discomAssignment && ['CP', 'BE'].includes(target) && ['BH', 'ABDH', 'DISCOM'].includes(user.role);
   if (dcrAssignment) {

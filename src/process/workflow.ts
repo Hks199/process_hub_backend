@@ -5,7 +5,7 @@ export const STATUSES = [
   'DISBURSEMENT_SUBMITTED', 'DISBURSEMENT_REJECTED', 'DISBURSEMENT_DONE', 'SEND_TO_VENDOR',
   'MATERIAL_NOT_AVAILABLE', 'MATERIAL_DISPATCHED', 'MATERIAL_UNLOADED', 'INSTALLATION_HOLD',
   'INSTALLATION_IN_PROCESS', 'INSTALLATION_DONE', 'DCR_DONE',
-  'FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER', 'GENERATION_METER_ISSUED', 'GENERATION_METER_INSTALLATION_DONE', 'NET_METERING_IN_PROCESS', 'NET_METERING_DONE', 'GENERATION_METER_SENT_TO_OH',
+  'FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER', 'GENERATION_METER_ISSUED', 'GENERATION_METER_INSTALLATION_DONE', 'INVERTER_ON', 'NET_METERING_IN_PROCESS', 'NET_METERING_DONE', 'GENERATION_METER_SENT_TO_OH',
   'GENERATION_METER_INSTALLED', 'INSPECTION_DONE', 'GENERATION_METER_ON',
   'SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'
 ] as const;
@@ -47,6 +47,7 @@ const rules: Rule[] = [
   { from: ['FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER'], to: 'INSPECTION_DONE', roles: ['CP', 'BE'] },
   { from: ['INSPECTION_DONE'], to: 'GENERATION_METER_ISSUED', roles: ['CP', 'BE'] },
   { from: ['GENERATION_METER_ISSUED'], to: 'GENERATION_METER_INSTALLATION_DONE', roles: ['OE'] },
+  { from: ['GENERATION_METER_INSTALLATION_DONE'], to: 'INVERTER_ON', roles: ['OE'] },
   { from: ['INSPECTION_DONE'], to: 'GENERATION_METER_INSTALLATION_DONE', roles: ['CP', 'BE'] },
   { from: ['NET_METERING_IN_PROCESS'], to: 'NET_METERING_DONE', roles: ['DISCOM', 'BH', 'BE'] },
   { from: ['NET_METERING_DONE'], to: 'GENERATION_METER_INSTALLED', roles: ['DISCOM', 'BH', 'BE'] },
@@ -71,13 +72,14 @@ export interface TransitionInput {
 
 export function availableTransitions(from: ProcessStatus, role: ProcessRole, assigned: boolean, hasOutstandingLoan: boolean): ProcessStatus[] {
   if (['AE', 'BE', 'OE', 'VDR', 'CP'].includes(role) && !assigned) return [];
-  if (from === 'GENERATION_METER_ISSUED' && role !== 'OE') return [];
+  if (['GENERATION_METER_ISSUED', 'GENERATION_METER_INSTALLATION_DONE'].includes(from) && role !== 'OE') return [];
   if (from === 'SUBSIDY_DONE' && !hasOutstandingLoan) return [];
   return [...new Set(rules.filter(rule => (rule.to !== 'SEND_TO_VENDOR' || role === 'OH') && (rule.to !== 'DCR_DONE' || role === 'VDR') && rule.from.includes(from) && (rule.roles.includes(role === 'ABDH' ? 'BH' : role === 'AOH' ? 'OH' : role) || role === 'MD' || role === 'PC')).map(rule => rule.to))];
 }
 
 /** This validates the transition only. Callers must authenticate and authorize access to the case. */
 export function validateTransition(input: TransitionInput): void {
+  if (input.from === 'GENERATION_METER_INSTALLATION_DONE' && input.role !== 'OE') throw new Error('Only the assigned Operation Executive can mark the inverter on');
   if (input.from === 'GENERATION_METER_ISSUED' && input.role !== 'OE') throw new Error('Only the assigned Operation Executive can complete generation meter installation');
   if (input.to === 'DCR_DONE' && input.role !== 'VDR') throw new Error('Only the assigned vendor can complete DCR');
   if (input.to === 'SEND_TO_VENDOR' && input.role !== 'OH') throw new Error('Only the Operation Head can process dispatch');
