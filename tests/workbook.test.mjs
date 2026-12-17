@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
-import { googleDriveLink, readWorkbook } from '../dist/services/workbook.js';
+import { customerTemplate, googleDriveLink, readWorkbook } from '../dist/services/workbook.js';
 
 async function workbookWith(values) {
   const workbook = new ExcelJS.Workbook();
@@ -27,4 +27,36 @@ test('rejects formulas, invalid capacity, and external hosts', async () => {
   assert.ok(rows[0].errors.some(e => e.includes('invalid Google Drive')));
   assert.throws(() => googleDriveLink('https://drive.google.com.evil.example/file'), /Google Drive/);
   await assert.rejects(readWorkbook(Buffer.from('not an xlsx')), /XLSX/);
+});
+
+
+test('template and parser cover customer form fields and account emails', async () => {
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(await customerTemplate());
+  const sheet = book.getWorksheet('Customers');
+  const headers = sheet.getRow(1).values;
+  for (const header of ['SITE ADDRESS', 'PAYMENT MODE', 'CHANNEL PARTNER EMAIL', 'RELATIONSHIP MANAGER EMAIL', 'PANEL BRAND', 'PANEL QUANTITY', 'PANEL CAPACITY', 'PANEL TYPE', 'RATE', 'BATTERY INVERTER', 'RHINO SOLAR DIRECT INVERTER']) assert.ok(headers.includes(header), header);
+  const row = sheet.getRow(2);
+  for (const [header, value] of Object.entries({ 'CUSTOMER NAME': 'Test', 'CUSTOMER MOBILE NO.': '9999999999', 'SITE ADDRESS': 'Example', 'PAYMENT MODE': 'Bank Loan', 'CHANNEL PARTNER EMAIL': 'CP@example.com', 'RELATIONSHIP MANAGER EMAIL': 'rm@example.com', 'PANEL QUANTITY': '4', 'PANEL CAPACITY': '550', RATE: '12000', 'BATTERY INVERTER': 'Yes' })) row.getCell(headers.indexOf(header)).value = value;
+  const [parsed] = await readWorkbook(Buffer.from(await book.xlsx.writeBuffer()));
+  assert.deepEqual(parsed.errors, []);
+  assert.equal(parsed.customer.siteAddress, 'Example');
+  assert.equal(parsed.customer.paymentMode, 'Bank Loan');
+  assert.deepEqual(parsed.assigneeEmails, { CP: 'cp@example.com', RM: 'rm@example.com' });
+});
+
+test('invalid form values are rejected during workbook preview', async () => {
+  const book = new ExcelJS.Workbook(); const sheet = book.addWorksheet('Customers');
+  sheet.addRow(['CUSTOMER NAME', 'CUSTOMER MOBILE NO.', 'PAYMENT MODE', 'PANEL QUANTITY', 'BATTERY INVERTER', 'CHANNEL PARTNER EMAIL']);
+  sheet.addRow(['Test', '9999999999', 'Card', '-1', 'Maybe', 'not-an-email']);
+  const [row] = await readWorkbook(Buffer.from(await book.xlsx.writeBuffer()));
+  assert.equal(row.errors.length, 4);
+});
+
+test('advanced stages are rejected instead of silently importing as Admin Review', async () => {
+  const book = new ExcelJS.Workbook(); const sheet = book.addWorksheet('Customers');
+  sheet.addRow(['CUSTOMER NAME', 'CUSTOMER MOBILE NO.', 'CASE STAGE']);
+  sheet.addRow(['Example', '9999999999', 'PHS Done']);
+  const [row] = await readWorkbook(Buffer.from(await book.xlsx.writeBuffer()));
+  assert.ok(row.errors.some(error => error.includes('not yet supported')));
 });

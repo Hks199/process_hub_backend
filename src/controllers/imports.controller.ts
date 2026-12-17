@@ -5,9 +5,12 @@ import { GetObjectCommand,PutObjectCommand } from '@aws-sdk/client-s3';
 import { ImportJobModel } from '../models/import-job.model.js';
 import { ProcessCustomerModel } from '../models/process-customer.model.js';
 import { ProcessCaseModel } from '../process/process-case.model.js';
+import { ProcessUserModel } from '../process/process-user.model.js';
+import { PROCESS_ROLE_LABELS } from '../process/roles.js';
+import { Types } from 'mongoose';
 import { customerTemplate,readWorkbook } from '../services/workbook.js';
 import { decodeCaseCursor,encodeCaseCursor } from '../process/pagination.js';
-import { actor,bucket,dateOnly,fail,id,requireRole,s3 } from './api.shared.js';
+import { actor,bucket,dateOnly,fail,id,notifyCase,requireRole,s3 } from './api.shared.js';
 
 
 export const getApiImportsCustomersTemplate: RequestHandler = async (req, res) => {
@@ -87,6 +90,7 @@ export const getApiImportsCustomersJobsByidErrorsCsv: RequestHandler = async (re
 export const postApiImportsCustomersPreview: RequestHandler = async (req, res) => {
   requireRole(actor(req), 'MD', 'PC', 'AH');
   const rows = await workbookRows(req.body);
+  await validateAssignees(rows);
   const existing = await ProcessCustomerModel.find({ importKey: { $in: rows.map(row => row.importKey) } }).select('importKey').lean();
   const known = new Set(existing.map(row => row.importKey));
   const seen = new Set<string>();
@@ -100,6 +104,7 @@ export const postApiImportsCustomersPreview: RequestHandler = async (req, res) =
 export const postApiImportsCustomersConfirm: RequestHandler = async (req, res) => {
   requireRole(actor(req), 'MD', 'PC', 'AH');
   const rows = await workbookRows(req.body);
+  await validateAssignees(rows);
   const digest = createHash('sha256').update(req.body).digest('hex');
   if (req.get('x-workbook-sha256') !== digest) fail(400, 'Preview this workbook before confirming');
   if (!bucket || !process.env.AWS_REGION) fail(503, 'Workbook storage is not configured');
@@ -123,7 +128,17 @@ export const postApiImportsCustomersConfirm: RequestHandler = async (req, res) =
     const existingCase = await ProcessCaseModel.exists({ customer: customer._id });
     if (existingCase) { results.push({ row: row.row, status: 'DUPLICATE' }); continue; }
     try {
-      await ProcessCaseModel.create({ customer: customer._id, customerSource: 'PROCESS', documents: row.documents.map(doc => ({ ...doc, source: 'LINK', fileName: doc.documentType, updatedBy: actor(req).id })), history: [{ kind: 'STATUS', actor: actor(req).id, toStatus: 'ADMIN_REVIEW', remark: 'Imported from workbook' }] });
+      const item = new ProcessCaseModel({ customer: customer._id, customerSource: 'PROCESS', documents: row.documents.map(doc => ({ ...doc, source: 'LINK', fileName: doc.documentType, updatedBy: actor(req).id })), history: [{ kind: 'STATUS', actor: actor(req).id, toStatus: 'ADMIN_REVIEW', remark: 'Imported from workbook' }] });
+      for (const role of ['CP', 'RM'] as const) {
+        const email = row.assigneeEmails[role];
+        if (!email) continue;
+        const person = await ProcessUserModel.findOne({ email, role, isActive: true }).select('name').lean();
+        if (!person) throw new Error(`Assigned ${role} is no longer active; preview the workbook again`);
+        item.set(role === 'CP' ? 'assignedCP' : 'assignedRM', person._id);
+        item.history.push({ kind: 'ASSIGNMENT', actor: new Types.ObjectId(actor(req).id), actorName: actor(req).name, actorRole: actor(req).role, at: new Date(), before: { role, userName: 'Unassigned' }, after: { role, userId: person._id.toString(), userName: person.name } });
+        notifyCase(item, `Case assigned to ${PROCESS_ROLE_LABELS[role]}`, undefined, person._id);
+      }
+      await item.save();
       results.push({ row: row.row, status: 'IMPORTED' });
     } catch (error) {
       if ((error as { code?: number }).code === 11000) results.push({ row: row.row, status: 'DUPLICATE' });
@@ -148,4 +163,14 @@ export const workbookContentType = 'application/vnd.openxmlformats-officedocumen
 async function workbookRows(body: unknown) {
   if (!Buffer.isBuffer(body)) return fail(400, 'Upload an XLSX workbook');
   try { return await readWorkbook(body); } catch (error) { return fail(400, (error as Error).message); }
+}
+
+async function validateAssignees(rows: Awaited<ReturnType<typeof readWorkbook>>) {
+  const emails = [...new Set(rows.flatMap(row => Object.values(row.assigneeEmails)))];
+  if (!emails.length) return;
+  const users = await ProcessUserModel.find({ email: { $in: emails }, role: { $in: ['CP', 'RM'] }, isActive: true }).select('email role').lean();
+  for (const row of rows) for (const role of ['CP', 'RM'] as const) {
+    const email = row.assigneeEmails[role];
+    if (email && !users.some(user => user.email === email && user.role === role)) row.errors.push(`${role === 'CP' ? 'Channel Partner' : 'Relationship Manager'} email must belong to an active account with that role`);
+  }
 }

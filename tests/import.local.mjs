@@ -32,6 +32,8 @@ try{
  await ProcessUserModel.create({name:'Test BH',email:'bh@example.test',passwordHash:await bcrypt.hash('password-test-123',4),role:'BH'});
  await ProcessUserModel.create({name:'Test AH',email:'ah@example.test',passwordHash:await bcrypt.hash('password-test-123',4),role:'AH'});
  await ProcessUserModel.create({name:'Test BE',email:'be@example.test',passwordHash:await bcrypt.hash('password-test-123',4),role:'BE'});
+ const cp=await ProcessUserModel.create({name:'Test CP',email:'cp@example.test',passwordHash:await bcrypt.hash('password-test-123',4),role:'CP'});
+ const rm=await ProcessUserModel.create({name:'Test RM',email:'rm@example.test',passwordHash:await bcrypt.hash('password-test-123',4),role:'RM'});
  const ae1=await ProcessUserModel.create({name:'AE One',email:'ae1@example.test',passwordHash:await bcrypt.hash('password-test-123',4),role:'AE'});
  const ae2=await ProcessUserModel.create({name:'AE Two',email:'ae2@example.test',passwordHash:await bcrypt.hash('password-test-123',4),role:'AE'});
  server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});
@@ -40,12 +42,13 @@ try{
  async function login(email){const r=await req('/api/auth/login','POST',JSON.stringify({email,password:'password-test-123'}),null,{'Content-Type':'application/json'});assert.equal(r.status,200);return r.result.token}
  const md=await login('md@example.test'),be=await login('be@example.test'),ah=await login('ah@example.test'),bh=await login('bh@example.test'),aeOne=await login('ae1@example.test'),aeTwo=await login('ae2@example.test');
  const template=await fetch(`${base}/api/imports/customers/template`,{headers:{Authorization:`Bearer ${md}`}});assert.equal(template.status,200);assert.ok((await template.arrayBuffer()).byteLength>0);
- const wb=new ExcelJS.Workbook(),sheet=wb.addWorksheet('Customers');sheet.addRow(['Customer Name','Customer Mobile No.','Capacity','AADHAR CARD FRONT']);sheet.addRow(['Test User','9999999999','2 kW','https://drive.google.com/open?id=original']);
+ const wb=new ExcelJS.Workbook(),sheet=wb.addWorksheet('Customers');sheet.addRow(['Customer Name','Customer Mobile No.','Capacity','AADHAR CARD FRONT','CHANNEL PARTNER EMAIL','RELATIONSHIP MANAGER EMAIL','PAYMENT MODE']);sheet.addRow(['Test User','9999999999','2 kW','https://drive.google.com/open?id=original','cp@example.test','rm@example.test','Cash']);
  const bytes=Buffer.from(await wb.xlsx.writeBuffer()),ct={'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'};
  const denied=await req('/api/imports/customers/preview','POST',bytes,be,ct);assert.equal(denied.status,403);
  const preview=await req('/api/imports/customers/preview','POST',bytes,md,ct);assert.equal(preview.status,200);assert.equal(preview.result.rows[0].errors.length,0);
  failStorage=true;assert.equal((await req('/api/imports/customers/confirm','POST',bytes,md,{...ct,'x-workbook-sha256':preview.result.sha256})).status,503);assert.equal(await ProcessCustomerModel.countDocuments({customerName:'Test User'}),0);failStorage=false;
  const confirm=await req('/api/imports/customers/confirm','POST',bytes,md,{...ct,'x-workbook-sha256':preview.result.sha256});assert.equal(confirm.status,200);assert.equal(confirm.result.results[0].status,'IMPORTED');
+ const importedCustomer=await ProcessCustomerModel.findOne({customerName:'Test User'});assert.equal(importedCustomer.paymentMode,'Cash');const importedCase=await ProcessCaseModel.findOne({customer:importedCustomer._id});assert.equal(String(importedCase.assignedCP),String(cp._id));assert.equal(String(importedCase.assignedRM),String(rm._id));
  const job=await req(`/api/imports/customers/jobs/${confirm.result.jobId}`,'GET',null,md);assert.equal(job.status,200);assert.equal(job.result.imported,1);assert.equal(job.result.status,'COMPLETED');assert.equal(job.result.workbookStorageStatus,'STORED');assert.equal(job.result.workbookStorageKey,undefined);assert.equal(objects.size,1);const saved=[...objects.values()][0];assert.deepEqual(saved.bytes,bytes);assert.equal(saved.type,ct['Content-Type']);assert.equal(saved.metadata.sha256,preview.result.sha256);assert.equal(saved.metadata.scan,undefined);
  assert.equal((await req(`/api/imports/customers/jobs/${confirm.result.jobId}`,'GET',null,be)).status,403);
  const savedPreview=await req(`/api/imports/customers/jobs/${confirm.result.jobId}/preview`,'GET',null,md);assert.equal(savedPreview.status,200);assert.equal(savedPreview.result.rows[0].customer.customerName,'Test User');assert.equal(savedPreview.result.rows[0].status,'IMPORTED');assert.deepEqual(savedPreview.result.rows[0].documentTypes,['AADHAAR_FRONT']);assert.equal(JSON.stringify(savedPreview.result).includes('drive.google.com'),false);

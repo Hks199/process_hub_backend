@@ -23,7 +23,7 @@ export function googleDriveLink(input: unknown): string {
 }
 
 type ImportedDocument = { documentType: string; url: string };
-export type WorkbookRow = { row: number; customer: Record<string, string | number>; documents: ImportedDocument[]; importKey: string; errors: string[] };
+export type WorkbookRow = { row: number; customer: Record<string, string | number>; documents: ImportedDocument[]; assigneeEmails: { CP?: string; RM?: string }; importKey: string; errors: string[] };
 
 export function customerImportKey(name: string, mobile: string): string {
   return createHash('sha256').update(`${name.trim().toLowerCase()}\0${mobile.replace(/\D/g, '')}`).digest('hex');
@@ -32,9 +32,14 @@ export function customerImportKey(name: string, mobile: string): string {
 export async function customerTemplate(): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Customers');
-  sheet.addRow(['CUSTOMER NAME', 'CUSTOMER MOBILE NO.', 'CUSTOMER VILLAGE', 'DISTRICT', 'STATE', 'CAPACITY', 'EMAIL ID', 'REMARK', ...Object.keys(DOCUMENT_COLUMNS)]);
+  sheet.addRow(['CUSTOMER NAME', 'CUSTOMER MOBILE NO.', 'SITE ADDRESS', 'DISTRICT', 'STATE', 'CAPACITY', 'EMAIL ID', 'REMARK', 'PAYMENT MODE', 'CHANNEL PARTNER EMAIL', 'RELATIONSHIP MANAGER EMAIL', 'PANEL BRAND', 'PANEL CAPACITY', 'PANEL QUANTITY', 'PANEL TYPE', 'RATE', 'BATTERY INVERTER', 'RHINO SOLAR DIRECT INVERTER', 'CASE STAGE', ...Object.keys(DOCUMENT_COLUMNS)]);
   sheet.getRow(1).font = { bold: true };
   sheet.columns.forEach(column => { column.width = 25; });
+  sheet.views = [{ state: 'frozen', ySplit: 1 }];
+  for (const [title, choices] of [['PAYMENT MODE', ['Cash', 'Bank Loan']], ['BATTERY INVERTER', ['Yes', 'No']], ['RHINO SOLAR DIRECT INVERTER', ['Yes', 'No']]] as const) {
+    const column = (sheet.getRow(1).values as string[]).indexOf(title);
+    for (let row = 2; row <= 501; row++) sheet.getCell(row, column).dataValidation = { type: 'list', allowBlank: true, formulae: [`"${choices.join(',')}"`], showErrorMessage: true, error: 'Select a value from the list' };
+  }
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }
 
@@ -61,29 +66,39 @@ export async function readWorkbook(buffer: Buffer): Promise<WorkbookRow[]> {
   const sheet = workbook.worksheets[0]!;
   if (sheet.rowCount > 501 || sheet.columnCount > 100) throw new Error('Workbook exceeds 500 rows or 100 columns');
   const headers = new Map<string, number>();
-  sheet.getRow(1).eachCell((cell, col) => { const header = cellText(cell).replace(/\s+/g, ' ').trim().toUpperCase(); if (header) headers.set(header, col); });
+  sheet.getRow(1).eachCell((cell, col) => { const header = cellText(cell).replace(/\s+/g, ' ').trim().toUpperCase(); if (header && headers.has(header)) throw new Error(`Duplicate column: ${header}`); if (header) headers.set(header, col); });
   for (const required of ['CUSTOMER NAME', 'CUSTOMER MOBILE NO.']) if (!headers.has(required)) throw new Error(`Missing column: ${required}`);
   const mapping: Record<string, string> = {
-    'CUSTOMER NAME': 'customerName', 'CUSTOMER MOBILE NO.': 'mobileNumber', 'CUSTOMER VILLAGE': 'siteAddress',
+    'CUSTOMER NAME': 'customerName', 'CUSTOMER MOBILE NO.': 'mobileNumber', 'CUSTOMER VILLAGE': 'siteAddress', 'SITE ADDRESS': 'siteAddress',
     DISTRICT: 'district', STATE: 'state', CAPACITY: 'capacity', 'EMAIL ID': 'email', REMARK: 'remark',
     'SALES PERSON NAME': 'salesPersonName', 'SALES PERSON MOBILE NO.': 'salesPersonMobile',
     'CHANNEL PARTNER NAME': 'channelPartnerName', 'CHANNEL PARTNER MOBILE NO.': 'channelPartnerMobile',
     'BATTERY INVERTER': 'batteryInverter', 'RHINO SOLAR DIRECT INVERTER': 'directInverter',
     'PANEL BRAND': 'panelBrand', 'PANEL CAPACITY': 'panelCapacity', 'PANEL QUANTITY': 'panelQuantity',
-    'PANEL TYPE': 'panelTechnology', RATE: 'rate', 'RELATION WITH CUSTOMER (CO-APPLICANT)': 'coApplicantRelation'
+    'PANEL TYPE': 'panelTechnology', RATE: 'rate', 'PAYMENT MODE': 'paymentMode', 'RELATION WITH CUSTOMER (CO-APPLICANT)': 'coApplicantRelation'
   };
   const result: WorkbookRow[] = [];
   for (let n = 2; n <= sheet.rowCount; n++) {
-    const row = sheet.getRow(n), errors: string[] = [], customer: Record<string, string | number> = {}, documents: ImportedDocument[] = [];
+    const row = sheet.getRow(n), errors: string[] = [], customer: Record<string, string | number> = {}, documents: ImportedDocument[] = [], assigneeEmails: WorkbookRow['assigneeEmails'] = {};
     for (const [header, col] of headers) {
       let value = '';
       try { value = cellText(row.getCell(col)); } catch { errors.push(`${header}: formulas are not supported`); continue; }
       if (!value) continue;
       if (value.length > 1000) { errors.push(`${header}: value is too long`); continue; }
-      if (DOCUMENT_COLUMNS[header]) {
+      if (['CASE STAGE', 'CURRENT STAGE', 'CASE STATUS', 'CURRENT STATUS', 'CUSTOMER STAGE', 'STAGE', 'STATUS'].includes(header)) {
+        if (!['ADMIN_REVIEW', 'ADMIN REVIEW'].includes(value.toUpperCase().replace(/\s+/g, ' '))) errors.push('CASE STAGE: importing existing workflow stages is not yet supported; no case will be created for this row');
+      } else if (header === 'CHANNEL PARTNER EMAIL' || header === 'RELATIONSHIP MANAGER EMAIL') {
+        const role = header === 'CHANNEL PARTNER EMAIL' ? 'CP' : 'RM';
+        assigneeEmails[role] = value.toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || value.length > 254) errors.push(`${header}: enter a valid account email`);
+      } else if (DOCUMENT_COLUMNS[header]) {
         try { documents.push({ documentType: DOCUMENT_COLUMNS[header]!, url: googleDriveLink(value) }); }
         catch { errors.push(`${header}: invalid Google Drive link`); }
-      } else if (mapping[header]) customer[mapping[header]!] = value;
+      } else if (mapping[header]) {
+        const field = mapping[header]!;
+        if (customer[field] && customer[field] !== value) errors.push(`${header}: conflicts with another column for the same field`);
+        else customer[field] = value;
+      }
       else if (header.startsWith('IF ANY CO-APPLICANT NAME')) customer.coApplicantName = value;
     }
     if (!Object.keys(customer).length && !documents.length && !errors.length) continue;
@@ -96,8 +111,15 @@ export async function readWorkbook(buffer: Buffer): Promise<WorkbookRow[]> {
       else customer.requiredCapacityKW = Number(match[1]);
       delete customer.capacity;
     }
+    if (customer.email && (String(customer.email).length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(customer.email)))) errors.push('Email address is invalid');
+    for (const field of ['district', 'state']) if (String(customer[field] ?? '').length > 120) errors.push(`${field}: value is too long`);
+    for (const field of ['panelBrand', 'panelQuantity', 'panelCapacity', 'panelTechnology', 'rate', 'batteryInverter', 'directInverter', 'paymentMode']) if (String(customer[field] ?? '').length > 120) errors.push(`${field}: value is too long`);
+    if (customer.panelQuantity && !/^[1-9]\d{0,8}$/.test(String(customer.panelQuantity))) errors.push('Panel quantity must be a positive whole number');
+    for (const field of ['panelCapacity', 'rate']) if (customer[field] && (!/^\d+(?:\.\d+)?$/.test(String(customer[field])) || !Number.isFinite(Number(customer[field])) || Number(customer[field]) <= 0)) errors.push(`${field} must be a positive number`);
+    for (const field of ['batteryInverter', 'directInverter']) if (customer[field] && !['Yes', 'No'].includes(String(customer[field]))) errors.push(`${field} must be Yes or No`);
+    if (customer.paymentMode && !['Cash', 'Bank Loan'].includes(String(customer.paymentMode))) errors.push('Payment mode must be Cash or Bank Loan');
     const importKey = customerImportKey(String(customer.customerName ?? ''), String(customer.mobileNumber ?? ''));
-    result.push({ row: n, customer, documents, importKey, errors });
+    result.push({ row: n, customer, documents, assigneeEmails, importKey, errors });
   }
   return result;
 }
