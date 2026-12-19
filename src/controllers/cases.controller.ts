@@ -13,6 +13,7 @@ import { decodeCaseCursor,encodeCaseCursor } from '../process/pagination.js';
 import { ProcessCaseModel } from '../process/process-case.model.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
 import { type ProcessRole } from '../process/roles.js';
+import { currentResponsibleRoles } from '../process/tasks.js';
 import { availableTransitions,type ProcessStatus } from '../process/workflow.js';
 import { availableCaseActions,actor,assistantDispatchReviewReady,bankApprovalVerified,vendorQuotationVerified,currentDisbursementProof,disbursementProofVerified,caseResponse,dateOnly,documentReadiness,fail,getCase,id,notifyCase,populateCustomers,requireRole,resolveActivityNames,text } from './api.shared.js';
 
@@ -84,14 +85,40 @@ export const getApiCasesPage: RequestHandler = async (req, res) => {
   if (cursor) filter.$or = [{ updatedAt: { $lt: cursor.updatedAt } }, { updatedAt: cursor.updatedAt, _id: { $lt: cursor.id } }];
   const showAssignments = ['BH', 'ABDH', 'DISCOM'].includes(actor(req).role);
   const showMeterAssignee = ['OH', 'AOH'].includes(actor(req).role);
-  const fields = actor(req).role === 'VDR' ? 'customer customerSource status updatedAt assignedAE' : `customer customerSource status subsidy.status updatedAt assignedAE${showAssignments ? ' bankAssignee bankAssigneeRole discomAssignee discomAssigneeRole' : ''}${showMeterAssignee ? ' generationMeterAssignee' : ''}`;
+  const fields = 'customer customerSource status subsidy.status updatedAt assignedAE assignedABDH assignedAOH assignedOE generationMeterAssignee assignedVendor selectedVendor bankAssignee bankAssigneeRole discomAssignee discomAssigneeRole';
   const rows = await ProcessCaseModel.find(filter).select(fields).sort({ updatedAt: -1, _id: -1 }).limit(limit + 1).lean();
   const hasMore = rows.length > limit;
   const items = rows.slice(0, limit);
   await Promise.all([populateCustomers(items), ProcessCaseModel.populate(items, [{ path: 'assignedAE', select: 'name' }, ...(showAssignments ? [{ path: 'bankAssignee', select: 'name role' }, { path: 'discomAssignee', select: 'name role' }] : []), ...(showMeterAssignee ? [{ path: 'generationMeterAssignee', select: 'name' }] : [])])]);
+  const ownerFields = ['assignedAE','assignedABDH','assignedAOH','assignedOE','generationMeterAssignee','assignedVendor','selectedVendor','bankAssignee','discomAssignee'] as const;
+  const ownerIds = items.flatMap(item => ownerFields.map(field => { const value = item[field] as unknown; return value && typeof value === 'object' && '_id' in value ? String(value._id) : value ? String(value) : ''; }).filter(Boolean));
+  const ownerUsers = await ProcessUserModel.find({ isActive: true, $or: [{ _id: { $in: ownerIds } }, { role: { $in: ['AH','BH','ABDH','OH','AOH'] } }] }).select('name role').sort({name:1,_id:1}).lean();
+  const findUser = (value: unknown) => { const key = value && typeof value === 'object' && '_id' in value ? String(value._id) : String(value ?? ''); return ownerUsers.find(user => String(user._id) === key); };
+  const stageItems = items.map(item => {
+    const status = item.status as ProcessStatus;
+    const isBank = ['BANK_LOAN','BANK_LOAN_DONE','DOCUMENT_SUBMITTED_TO_BANK','PHS_DONE','LOAN_SANCTION_DONE','DISBURSEMENT_REJECTED'].includes(status);
+    const person = isBank ? item.bankAssignee : item.discomAssignee;
+    const personRole = isBank ? item.bankAssigneeRole : item.discomAssigneeRole;
+    const ownerRoles = currentResponsibleRoles(status, false);
+    const owners = ownerRoles.flatMap<{role:ProcessRole;name:string|null;scope:string}>(role => {
+      if ((role === 'CP' || role === 'BE') && personRole && personRole !== role) return [];
+      const value = role === 'AE' ? item.assignedAE : role === 'BH' ? item.assignedABDH : role === 'OH' ? item.assignedAOH : role === 'OE' ? (['GENERATION_METER_ISSUED','GENERATION_METER_INSTALLATION_DONE','INVERTER_ON'].includes(status) ? item.generationMeterAssignee : item.assignedOE) : role === 'VDR' ? (item.assignedVendor || item.selectedVendor) : role === 'CP' || role === 'BE' ? person : undefined;
+      const assigned = findUser(value);
+      if (assigned) return [{ role: assigned.role, name: assigned.name, scope: 'assigned' }];
+      const teamRoles = role === 'AH' ? ['AH'] : role === 'BH' ? ['BH','ABDH'] : role === 'OH' ? ['OH','AOH'] : [];
+      const team = ownerUsers.filter(user => teamRoles.includes(user.role));
+      return team.length ? team.map(user => ({role:user.role,name:user.name,scope:'team'})) : [{role,name:null,scope:teamRoles.length?'team':'unassigned'}];
+    });
+    const response = {...item, stageOwners: owners};
+    if (actor(req).role === 'VDR') delete (response as Record<string,unknown>).subsidy;
+    if (!showAssignments) { delete (response as Record<string,unknown>).bankAssignee; delete (response as Record<string,unknown>).bankAssigneeRole; delete (response as Record<string,unknown>).discomAssignee; delete (response as Record<string,unknown>).discomAssigneeRole; }
+    if (!showMeterAssignee) delete (response as Record<string,unknown>).generationMeterAssignee;
+    for (const field of ['assignedABDH','assignedAOH','assignedOE','assignedVendor','selectedVendor']) delete (response as Record<string,unknown>)[field];
+    return response;
+  });
   const last = items[items.length - 1];
   const nextCursor = hasMore && last?.updatedAt ? encodeCaseCursor(last.updatedAt, last._id) : null;
-  res.json({ items, nextCursor, total, stageCounts, visibleStages: visibleCaseStages(actor(req).role, actor(req).id).filter(s=>!allowedStages||allowedStages.includes(s)), overviewStages: overviewCaseStages(actor(req).role, actor(req).id).filter(s=>!allowedStages||allowedStages.includes(s)) });
+  res.json({ items: stageItems, nextCursor, total, stageCounts, visibleStages: visibleCaseStages(actor(req).role, actor(req).id).filter(s=>!allowedStages||allowedStages.includes(s)), overviewStages: overviewCaseStages(actor(req).role, actor(req).id).filter(s=>!allowedStages||allowedStages.includes(s)) });
 };
 
 export const getCaseStates: RequestHandler = async (req, res) => {

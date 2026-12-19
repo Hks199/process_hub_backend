@@ -23,6 +23,7 @@ export const postApiMasterData: RequestHandler = async (req, res) => {
   const category = body.category, code = body.code;
   if (typeof category !== 'string' || !MASTER_CATEGORIES.includes(category as typeof MASTER_CATEGORIES[number]) || typeof code !== 'string' || !/^[A-Z][A-Z0-9_-]{0,59}$/.test(code)) fail(400, 'Invalid category or code');
   const values = masterValues(body, false);
+  if (category === 'PANEL_CAPACITY' && !validPanelCapacity(values.label)) fail(400, 'Panel capacity must be a positive number');
   let indexes: Awaited<ReturnType<typeof MasterDataModel.collection.indexes>> = [];
   try { indexes = await MasterDataModel.collection.indexes(); } catch { /* collection/index not initialized */ }
   if (!indexes.some(index => index.name === 'unique_master_category_code' && index.unique && index.key?.category === 1 && index.key?.code === 1 && Object.keys(index.key).length === 2 && !index.sparse && !index.partialFilterExpression)) fail(503, 'Master data index is not initialized');
@@ -37,6 +38,7 @@ export const patchApiMasterDataByid: RequestHandler = async (req, res) => {
   const values = masterValues(body, true);
   const item = await MasterDataModel.findById(id(req.params.id));
   if (!item) return fail(404, 'Master value not found');
+  if (item.category === 'PANEL_CAPACITY' && values.label !== undefined && !validPanelCapacity(values.label)) fail(400, 'Panel capacity must be a positive number');
   if (body.expectedVersion !== undefined && (!Number.isInteger(body.expectedVersion) || body.expectedVersion !== item.__v)) fail(409, 'Master value changed; reload and retry');
   const before = { label: item.label, description: item.description, sortOrder: item.sortOrder, isActive: item.isActive, metadata: item.metadata };
   item.set(values); item.updatedBy = new Types.ObjectId(user.id);
@@ -69,3 +71,5 @@ function masterValues(body: Record<string, unknown>, partial: boolean) {
   if (partial && !Object.keys(result).length) fail(400, 'No changes provided');
   return result;
 }
+
+function validPanelCapacity(value: unknown): boolean { return typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value) && Number.isFinite(Number(value)) && Number(value) > 0; }

@@ -5,6 +5,7 @@ import { PROCESS_ROLE_LABELS } from '../process/roles.js';
 import { newCustomerCode } from '../process/customer-code.js';
 import { CustomerModel } from '../models/customer.model.js';
 import { ProcessCustomerModel } from '../models/process-customer.model.js';
+import { MasterDataModel } from '../models/master-data.model.js';
 import { normalizeMobile } from '../process/identity.js';
 import { ProcessCaseModel } from '../process/process-case.model.js';
 import { customerImportKey, DOCUMENT_COLUMNS, googleDriveLink } from '../services/workbook.js';
@@ -55,6 +56,10 @@ export const postApiProcessCustomers: RequestHandler = async (req, res) => {
     if ((field === 'batteryInverter' || field === 'directInverter') && !['Yes','No'].includes(trimmed)) fail(400, `Invalid ${field}`);
     if (field === 'paymentMode' && !['Cash', 'Bank Loan'].includes(trimmed)) fail(400, 'Payment mode must be Cash or Bank Loan');
     optional[field] = trimmed;
+  }
+
+  for (const [field, category] of [['panelBrand', 'PANEL_BRAND'], ['panelCapacity', 'PANEL_CAPACITY'], ['panelTechnology', 'PANEL_TYPE']] as const) {
+    if (optional[field] && !await MasterDataModel.exists({ category, label: optional[field], isActive: true })) fail(400, `Select an active ${field === 'panelBrand' ? 'panel brand' : field === 'panelCapacity' ? 'panel capacity' : 'panel type'} from master data`);
   }
 
   const submittedDocuments: unknown = req.body?.documents ?? [];
