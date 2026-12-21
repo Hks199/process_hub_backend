@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { appConfig } from './config/env.config.js';
 import { logger, safeErrorFields } from './config/logger.js';
 import { authenticate } from './middleware/auth.js';
-import { apiLimit, loginLimit } from './middleware/rate-limit.js';
+import { apiLimit, loginLimit, perimeterLimit, userLimit } from './middleware/rate-limit.js';
 import { publicRoutes, protectedRoutes } from './routes/index.js';
 
 const config = appConfig();
@@ -28,14 +28,23 @@ app.use((req, res, next) => {
   next();
 });
 app.use(helmet());
-app.use(cors({ origin: (origin, done) => done(null, !origin || config.corsOrigins.includes(origin)), credentials: true, exposedHeaders: ['X-Request-Id'] }));
+app.use(cors({ origin: (origin, done) => done(null, !origin || config.corsOrigins.includes(origin)), credentials: true, exposedHeaders: ['X-Request-Id', 'Retry-After', 'RateLimit', 'RateLimit-Policy'] }));
 // Keep the original /api routes available while clients migrate to /api/v1.
 app.use((req, _res, next) => { req.url = req.url.replace(/^\/api\/v1(?=\/|\?|$)/, '/api'); next(); });
-app.use('/api', apiLimit);
+app.use('/api', perimeterLimit);
 app.use('/api/auth/login', loginLimit);
-app.use('/api', express.json({ limit: '128kb' }));
+app.use('/api/auth/login', express.json({ limit: '128kb' }));
 app.use(publicRoutes);
-app.use('/api', authenticate);
+app.use('/api', (req, res, next) => {
+  // Unauthenticated failures retain the existing per-IP budget; the perimeter
+  // also applies to every API request before authentication.
+  Promise.resolve(authenticate(req, res, error => {
+    if (error) return apiLimit(req, res, () => next(error));
+    next();
+  })).catch(next);
+});
+app.use('/api', userLimit);
+app.use('/api', express.json({ limit: '128kb' }));
 app.use(protectedRoutes);
 app.use((_req, res) => { res.status(404).json({ error: 'Not found', code: 'NOT_FOUND', requestId: res.locals.requestId }); });
 app.use((err: Error & { status?: number; code?: number; name: string; safeMessage?: boolean; keyPattern?: Record<string, unknown> }, _req: Request, res: Response, _next: NextFunction) => {

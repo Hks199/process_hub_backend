@@ -47,7 +47,7 @@ test('login rate limit applies before malformed JSON is parsed on versioned rout
   let limited = false;
   for (let i = 0; i < 25; i++) {
     const response = await fetch(`${base}/api/v1/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{' });
-    if (response.status === 429) { limited = true; assert.equal((await response.json()).code, 'RATE_LIMITED'); break; }
+    if (response.status === 429) { limited = true; assert.match(response.headers.get('retry-after') || '', /^\d+$/); assert.match(response.headers.get('access-control-expose-headers') || '', /Retry-After/i); assert.equal((await response.json()).code, 'RATE_LIMITED'); break; }
     assert.equal(response.status, 400);
   }
   assert.equal(limited, true);

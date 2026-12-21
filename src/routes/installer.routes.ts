@@ -1,6 +1,8 @@
 import express from 'express';
 import * as h from '../controllers/installer.controller.js';
+import { apiLimit } from '../middleware/rate-limit.js';
 export const installerPublicRoutes = express.Router();
+installerPublicRoutes.use('/api/installer', apiLimit, express.json({ limit: '128kb' }));
 installerPublicRoutes.get('/api/installer/session', h.getPublic);
 installerPublicRoutes.put('/api/installer/upload', express.raw({ type: ['image/jpeg','image/png','image/webp','video/mp4','video/quicktime'], limit: '50mb' }), h.upload);
 installerPublicRoutes.post('/api/installer/submit', h.submit);
