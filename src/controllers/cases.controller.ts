@@ -163,18 +163,17 @@ export const postApiCases: RequestHandler = async (req, res) => {
 
 export const getApiCasesByid: RequestHandler = async (req, res) => {
   const item = await getCase(req), user = actor(req);
-  const actions = await availableCaseActions(item, user);
   const adminView = ['MD', 'PC', 'AH', 'AE'].includes(user.role);
-  const readiness = adminView ? await documentReadiness(item) : undefined;
+  // Both computations read the unpopulated case. Do them before population, concurrently.
+  const [actions, readiness] = await Promise.all([availableCaseActions(item, user), adminView ? documentReadiness(item) : Promise.resolve(undefined)]);
   const customerFields = (adminView || user.role === 'ACCOUNTANT')
     ? 'customerName customerCode mobileNumber alternateNumber siteAddress requiredCapacityKW panelBrand panelQuantity panelCapacity panelTechnology rate batteryInverter directInverter systemType phase category paymentMode district state email remark coApplicantName coApplicantRelation editHistory __v'
     : 'customerName customerCode mobileNumber siteAddress requiredCapacityKW panelBrand panelQuantity panelCapacity panelTechnology batteryInverter directInverter systemType phase district state';
-  await item.populate({ path: 'customer', model: item.customerSource === 'PROCESS' ? ProcessCustomerModel : CustomerModel, select: customerFields });
-  await item.populate(['assignedAE', 'assignedABDH', 'assignedBE', 'assignedAOH', 'assignedOE', 'generationMeterAssignee', 'assignedVendor', 'selectedVendor', 'assignedCP', 'assignedRM', 'bankAssignee', 'discomAssignee'].map(path => ({ path, select: path === 'selectedVendor' && ['OH', 'AOH', 'MD', 'PC'].includes(user.role) ? 'name role mobile' : 'name role' })));
-  await item.populate('history.actor', 'name role');
-  if (['MD', 'PC', 'BH', 'ABDH', 'DISCOM', 'BE', 'VDR', 'ACCOUNTANT'].includes(user.role)) await item.populate(['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: path === 'selectedVendor' && ['OH', 'AOH', 'MD', 'PC'].includes(user.role) ? 'name role mobile' : 'name role' })));
+  const peoplePaths = ['assignedAE', 'assignedABDH', 'assignedBE', 'assignedAOH', 'assignedOE', 'generationMeterAssignee', 'assignedVendor', 'selectedVendor', 'assignedCP', 'assignedRM', 'bankAssignee', 'discomAssignee'].map(path => ({ path, select: path === 'selectedVendor' && ['OH', 'AOH', 'MD', 'PC'].includes(user.role) ? 'name role mobile' : 'name role' }));
+  const paymentPaths = ['MD', 'PC', 'BH', 'ABDH', 'DISCOM', 'BE', 'VDR', 'ACCOUNTANT'].includes(user.role) ? ['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: 'name role' })) : [];
+  await item.populate([{ path: 'customer', model: item.customerSource === 'PROCESS' ? ProcessCustomerModel : CustomerModel, select: customerFields }, ...peoplePaths, { path: 'history.actor', select: 'name role' }, ...paymentPaths]);
   const result = await resolveActivityNames(caseResponse(item, user));
-  res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: actions.availableTransitions });
+  res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: actions.availableTransitions, caseActions: actions });
 };
 
 export const putApiCasesByidBankChecklist: RequestHandler = async (req, res) => {
