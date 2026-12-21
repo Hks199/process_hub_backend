@@ -14,4 +14,4 @@ export function createRateLimits(limits: RateLimits) {
     loginLimit: rateLimit({ ...options, limit: limits.login })
   };
 }
-export const { perimeterLimit, apiLimit, userLimit, loginLimit } = createRateLimits({ windowMs: 15 * 60_000, perimeter: 3000, unauthenticated: 600, user: 600, login: 20 });
+export const { perimeterLimit, apiLimit, userLimit, loginLimit } = createRateLimits({ windowMs: 15 * 60_000, perimeter: 3000, unauthenticated: 600, user: 1000, login: 20 });
