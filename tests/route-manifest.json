@@ -66,6 +66,7 @@
   "POST /api/cases/:id/cspdcl-application",
   "POST /api/cases/:id/customer-account",
   "POST /api/cases/:id/customer-account/reset",
+  "POST /api/cases/:id/documents/verify-pending",
   "POST /api/cases/:id/follow-ups",
   "POST /api/cases/:id/follow-ups/:followUpId/complete",
   "POST /api/cases/:id/installer-link",

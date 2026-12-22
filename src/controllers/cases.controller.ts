@@ -270,6 +270,63 @@ export const postApiCasesByidReview: RequestHandler = async (req, res) => {
   await item.save(); res.json(caseResponse(item, actor(req)));
 };
 
+/** Verify an explicit snapshot of pending documents in one case write. */
+export const postApiCasesByidVerifyDocuments: RequestHandler = async (req, res) => {
+  const user = actor(req); requireRole(user, 'MD', 'PC', 'AH', 'BH');
+  const item = await getCase(req);
+  if (!Number.isSafeInteger(req.body?.expectedVersion) || req.body.expectedVersion !== (item.__v ?? 0)) fail(409, 'The case changed; reload before verifying documents');
+  const input: unknown = req.body?.documentIds;
+  if (!Array.isArray(input) || input.length < 1 || input.length > 200 || input.some(value => typeof value !== 'string' || !/^[a-fA-F0-9]{24}$/.test(value))) fail(400, 'Select between 1 and 200 valid documents');
+  const ids = input.map(value => String(value).toLowerCase());
+  if (new Set(ids).size !== ids.length) fail(400, 'Duplicate documents are not allowed');
+  const rawRemark: unknown = req.body?.remark;
+  if (rawRemark !== undefined && (typeof rawRemark !== 'string' || rawRemark.trim().length > 1000)) fail(400, 'Review note must be at most 1000 characters');
+  const remark = typeof rawRemark === 'string' ? rawRemark.trim() : '';
+  const bankReviewer = ['BH', 'ABDH', 'DISCOM'].includes(user.role);
+  const special = ['DIGITAL_APPROVAL_LETTER_AND_QUOTATION', 'VENDOR_QUOTATION', 'DISBURSEMENT_PROOF'];
+  const excluded = ['PPA_AGREEMENT', 'CSPDCL_APPLICATION', 'ODISHA_INSPECTION_REPORT'];
+  const management = !bankReviewer && item.customerSource === 'MANAGEMENT' ? await CustomerDocumentModel.find({ _id: { $in: ids }, customer: item.customer }).select('_id documentType').lean() : [];
+  const managedById = new Map(management.map(document => [document._id.toString(), document]));
+  const latest = new Map((item.adminReview?.documentReviews ?? []).map(review => [review.document.toString(), review.decision]));
+  const reviews: { id: string; type: string; bank: boolean }[] = [];
+  for (const documentId of ids) {
+    const document = item.documents.find(doc => doc._id.toString() === documentId);
+    const managed = managedById.get(documentId);
+    if (!document && !managed) fail(404, 'A selected document is no longer available');
+    const type = document?.documentType ?? managed?.documentType ?? '';
+    if (excluded.includes(type)) fail(403, 'A selected document cannot be verified');
+    if (bankReviewer) {
+      if (!document || !special.includes(type)) fail(403, 'A selected document cannot be verified by your role');
+      if (type === 'DISBURSEMENT_PROOF') {
+        if (item.status !== 'DISBURSEMENT_SUBMITTED' || currentDisbursementProof(item)?._id.toString() !== documentId) fail(409, 'The disbursement proof is no longer current');
+        if (item.disbursementProofReview?.document?.toString() === documentId && item.disbursementProofReview.decision) fail(409, 'A selected document has already been reviewed');
+      } else {
+        if (item.status !== 'BANK_LOAN_DONE' || document.source !== 'S3' || document.mimeType !== 'application/pdf' || !['CLEAN', 'NOT_SCANNED'].includes(document.scanStatus ?? '') || !document.key) fail(409, 'A selected bank document is no longer available for review');
+        const existing = type === 'VENDOR_QUOTATION' ? item.vendorQuotationReview : item.bankApprovalReview;
+        if (existing?.document?.toString() === documentId && existing.decision) fail(409, 'A selected document has already been reviewed');
+      }
+    } else {
+      if (special.includes(type)) fail(403, 'A selected document must be reviewed by Bank and DISCOM Head');
+      if (latest.has(documentId)) fail(409, 'A selected document has already been reviewed');
+    }
+    reviews.push({ id: documentId, type, bank: bankReviewer });
+  }
+  for (const document of reviews) {
+    const review = { document: new Types.ObjectId(document.id), decision: 'VERIFIED' as const, remark, reviewedBy: new Types.ObjectId(user.id), reviewedAt: new Date() };
+    if (document.bank) {
+      const field = document.type === 'VENDOR_QUOTATION' ? 'vendorQuotationReview' : document.type === 'DISBURSEMENT_PROOF' ? 'disbursementProofReview' : 'bankApprovalReview';
+      item.set(field, review);
+      item.history.push({ kind: 'REVIEW', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, at: new Date(), remark: `${document.type === 'VENDOR_QUOTATION' ? 'Vendor quotation' : document.type === 'DISBURSEMENT_PROOF' ? 'Disbursement proof' : 'Bank approval letter'} verified`, after: { decision: 'VERIFIED', remark, documentId: document.id } });
+      if (document.type === 'VENDOR_QUOTATION') notifyCase(item, 'Vendor quotation verified', undefined, item.assignedAE ?? undefined);
+    } else {
+      item.set('adminReview.documentReviews', [...(item.adminReview?.documentReviews ?? []), review]);
+      item.history.push({ kind: 'REVIEW', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, at: new Date(), after: review });
+    }
+  }
+  await item.save();
+  res.json({ verified: reviews.length, version: item.__v ?? 0 });
+};
+
 export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
   const user = actor(req), target = text(req.body?.role, 10), userId = id(req.body?.userId);
   const item = target === 'ABDH' && ['BH', 'ABDH', 'DISCOM'].includes(user.role)
