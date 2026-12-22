@@ -366,7 +366,7 @@ export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
   const before = (bankAssignment ? item.bankAssignee : discomTaskAssignment ? item.discomAssignee : meterAssignment ? item.generationMeterAssignee : item[rule.field])?.toString();
   const previousRole = bankAssignment ? item.bankAssigneeRole : discomTaskAssignment ? item.discomAssigneeRole : target;
   const reason = text(req.body?.reason, 1000);
-  if (before && before !== userId && !reason) fail(400, 'A reason is required when reassigning');
+  if (before && before !== userId && !reason) fail(400, 'A remark is required when reassigning');
   if (before === userId) return res.json(caseResponse(item, user));
   const previousUser = before ? await ProcessUserModel.findById(before).select('name').lean() : null;
   if (bankAssignment) {
