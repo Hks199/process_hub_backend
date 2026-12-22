@@ -17,6 +17,7 @@
   "GET /api/cases/:id/quotations/:documentId/share",
   "GET /api/cases/:id/timeline",
   "GET /api/cases/:id/uploads/pending",
+  "GET /api/cases/districts",
   "GET /api/cases/page",
   "GET /api/cases/states",
   "GET /api/cases/vendors",

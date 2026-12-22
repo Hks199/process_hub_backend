@@ -47,6 +47,19 @@ export const getApiCasesPage: RequestHandler = async (req, res) => {
       { customerSource: 'PROCESS', customer: { $in: process.map(item => item._id) } }
     ] }];
   }
+  if (req.query.district !== undefined) {
+    if (typeof req.query.district !== 'string' || !req.query.district.trim() || req.query.district.trim().length > 120) fail(400, 'Invalid customer district');
+    const escaped = req.query.district.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const district = new RegExp(`^\\s*${escaped}\\s*$`, 'i');
+    const [management, process] = await Promise.all([
+      CustomerModel.find({ district }).select('_id').lean(),
+      ProcessCustomerModel.find({ district }).select('_id').lean()
+    ]);
+    filter.$and = [...((filter.$and as Record<string, unknown>[] | undefined) ?? []), { $or: [
+      { customerSource: { $ne: 'PROCESS' }, customer: { $in: management.map(item => item._id) } },
+      { customerSource: 'PROCESS', customer: { $in: process.map(item => item._id) } }
+    ] }];
+  }
   const panel = req.query.panel;
   if (panel !== undefined && (!panelRoles.includes(actor(req).role as typeof panelRoles[number]) || (panel !== 'BANK' && panel !== 'DISCOM'))) fail(400, 'Invalid department panel');
   const allowedStages = panel ? panelStages[panel as DepartmentPanel] : undefined;
@@ -133,6 +146,24 @@ export const getCaseStates: RequestHandler = async (req, res) => {
   const values = [...management, ...process].filter((state): state is string => typeof state === 'string').map(state => state.trim()).filter(Boolean).sort((a, b) => a.localeCompare(b));
   const unique = new Map<string, string>();
   for (const state of values) if (!unique.has(state.toLocaleLowerCase())) unique.set(state.toLocaleLowerCase(), state);
+  res.json([...unique.values()]);
+};
+
+export const getCaseDistricts: RequestHandler = async (req, res) => {
+  const user = actor(req);
+  const state = req.query.state;
+  if (state !== undefined && (typeof state !== 'string' || !state.trim() || state.trim().length > 120)) fail(400, 'Invalid customer state');
+  const references = await ProcessCaseModel.find(caseReadVisibility(user.role, user.id)).select('customer customerSource').lean();
+  const managementIds = references.filter(item => item.customerSource !== 'PROCESS').map(item => item.customer);
+  const processIds = references.filter(item => item.customerSource === 'PROCESS').map(item => item.customer);
+  const [management, process] = await Promise.all([
+    CustomerModel.find({ _id: { $in: managementIds } }).select('state district').lean(),
+    ProcessCustomerModel.find({ _id: { $in: processIds } }).select('state district').lean()
+  ]);
+  const wanted = typeof state === 'string' ? state.trim().toLocaleLowerCase() : '';
+  const values = [...management, ...process].filter(customer => !wanted || (customer.state || '').trim().toLocaleLowerCase() === wanted).map(customer => (customer.district || '').trim()).filter(Boolean).sort((a, b) => a.localeCompare(b));
+  const unique = new Map<string, string>();
+  for (const district of values) if (!unique.has(district.toLocaleLowerCase())) unique.set(district.toLocaleLowerCase(), district);
   res.json([...unique.values()]);
 };
 

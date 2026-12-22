@@ -6,6 +6,7 @@ router.get('/api/cases', handlers.getApiCases);
 router.get('/api/cases/page', handlers.getApiCasesPage);
 router.get('/api/cases/vendors', handlers.getCaseVendors);
 router.get('/api/cases/states', handlers.getCaseStates);
+router.get('/api/cases/districts', handlers.getCaseDistricts);
 router.post('/api/cases', handlers.postApiCases);
 router.get('/api/cases/:id/bank-loan/vendors', handlers.getBankLoanVendors);
 router.get('/api/cases/:id', handlers.getApiCasesByid);
