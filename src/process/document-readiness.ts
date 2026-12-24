@@ -20,3 +20,9 @@ export function bankDocumentReadiness(management: Document[], process: Document[
   }
   return { missing, unverified, ready: missing.length === 0 && unverified.length === 0 };
 }
+
+export function describeBankDocumentReadiness(readiness: { missing: string[]; unverified: string[] }): string {
+  const names: Record<string, string> = { AADHAAR_FRONT: 'Aadhaar front', AADHAAR_BACK: 'Aadhaar back', PAN: 'PAN', BANK_PASSBOOK: 'bank passbook', ELECTRICITY_BILL: 'electricity bill', ROOF_PHOTO: 'roof photo' };
+  const display = (types: string[]) => types.map(type => names[type] ?? type).join(', ');
+  return [readiness.missing.length ? `Missing documents: ${display(readiness.missing)}.` : '', readiness.unverified.length ? `Documents awaiting verification: ${display(readiness.unverified)}.` : ''].filter(Boolean).join(' ');
+}

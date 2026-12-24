@@ -72,17 +72,17 @@ export interface TransitionInput {
 
 export function availableTransitions(from: ProcessStatus, role: ProcessRole, assigned: boolean, hasOutstandingLoan: boolean): ProcessStatus[] {
   if (['AE', 'BE', 'OE', 'VDR', 'CP'].includes(role) && !assigned) return [];
-  if (['GENERATION_METER_ISSUED', 'GENERATION_METER_INSTALLATION_DONE'].includes(from) && role !== 'OE') return [];
+  if (['GENERATION_METER_ISSUED', 'GENERATION_METER_INSTALLATION_DONE'].includes(from) && role !== 'OE' && role !== 'MD') return [];
   if (from === 'SUBSIDY_DONE' && !hasOutstandingLoan) return [];
-  return [...new Set(rules.filter(rule => (rule.to !== 'SEND_TO_VENDOR' || role === 'OH') && (rule.to !== 'DCR_DONE' || role === 'VDR') && rule.from.includes(from) && (rule.roles.includes(role === 'ABDH' ? 'BH' : role === 'AOH' ? 'OH' : role) || role === 'MD' || role === 'PC')).map(rule => rule.to))];
+  return [...new Set(rules.filter(rule => (rule.to !== 'SEND_TO_VENDOR' || role === 'OH' || role === 'MD') && (rule.to !== 'DCR_DONE' || role === 'VDR' || role === 'MD') && rule.from.includes(from) && (rule.roles.includes(role === 'ABDH' ? 'BH' : role === 'AOH' ? 'OH' : role) || role === 'MD' || role === 'PC')).map(rule => rule.to))];
 }
 
 /** This validates the transition only. Callers must authenticate and authorize access to the case. */
 export function validateTransition(input: TransitionInput): void {
-  if (input.from === 'GENERATION_METER_INSTALLATION_DONE' && input.role !== 'OE') throw new Error('Only the assigned Operation Executive can mark the inverter on');
-  if (input.from === 'GENERATION_METER_ISSUED' && input.role !== 'OE') throw new Error('Only the assigned Operation Executive can complete generation meter installation');
-  if (input.to === 'DCR_DONE' && input.role !== 'VDR') throw new Error('Only the assigned vendor can complete DCR');
-  if (input.to === 'SEND_TO_VENDOR' && input.role !== 'OH') throw new Error('Only the Operation Head can process dispatch');
+  if (input.from === 'GENERATION_METER_INSTALLATION_DONE' && input.role !== 'OE' && input.role !== 'MD') throw new Error('Only the assigned Operation Executive can mark the inverter on');
+  if (input.from === 'GENERATION_METER_ISSUED' && input.role !== 'OE' && input.role !== 'MD') throw new Error('Only the assigned Operation Executive can complete generation meter installation');
+  if (input.to === 'DCR_DONE' && input.role !== 'VDR' && input.role !== 'MD') throw new Error('Only the assigned vendor can complete DCR');
+  if (input.to === 'SEND_TO_VENDOR' && input.role !== 'OH' && input.role !== 'MD') throw new Error('Only the Operation Head can process dispatch');
   const rule = rules.find(item => item.to === input.to && item.from.includes(input.from));
   if (!rule || (!rule.roles.includes(input.role === 'ABDH' ? 'BH' : input.role === 'AOH' ? 'OH' : input.role) && input.role !== 'MD' && input.role !== 'PC')) {
     throw new Error('Transition is not permitted for this role or status');

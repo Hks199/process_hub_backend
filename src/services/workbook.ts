@@ -32,7 +32,7 @@ export function customerImportKey(name: string, mobile: string): string {
 export async function customerTemplate(): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Customers');
-  sheet.addRow(['CUSTOMER NAME', 'CUSTOMER MOBILE NO.', 'SITE ADDRESS', 'DISTRICT', 'STATE', 'CAPACITY', 'EMAIL ID', 'REMARK', 'PAYMENT MODE', 'CHANNEL PARTNER EMAIL', 'RELATIONSHIP MANAGER EMAIL', 'PANEL BRAND', 'PANEL CAPACITY', 'PANEL QUANTITY', 'PANEL TYPE', 'RATE', 'BATTERY INVERTER', 'RHINO SOLAR DIRECT INVERTER', 'CASE STAGE', ...Object.keys(DOCUMENT_COLUMNS)]);
+  sheet.addRow(['CUSTOMER NAME', 'CUSTOMER MOBILE NO.', 'SITE ADDRESS', 'DISTRICT', 'STATE', 'CAPACITY', 'EMAIL ID', 'REMARK', 'PAYMENT MODE', 'SYSTEM TYPE', 'PHASE', 'CATEGORY', 'SALES PERSON NAME', 'SALES PERSON MOBILE NO.', 'CHANNEL PARTNER EMAIL', 'RELATIONSHIP MANAGER EMAIL', 'PANEL BRAND', 'PANEL CAPACITY', 'PANEL QUANTITY', 'PANEL TYPE', 'RATE', 'BATTERY INVERTER', 'RHINO SOLAR DIRECT INVERTER', 'CASE STAGE', ...Object.keys(DOCUMENT_COLUMNS)]);
   sheet.getRow(1).font = { bold: true };
   sheet.columns.forEach(column => { column.width = 25; });
   sheet.views = [{ state: 'frozen', ySplit: 1 }];
@@ -75,7 +75,7 @@ export async function readWorkbook(buffer: Buffer): Promise<WorkbookRow[]> {
     'CHANNEL PARTNER NAME': 'channelPartnerName', 'CHANNEL PARTNER MOBILE NO.': 'channelPartnerMobile',
     'BATTERY INVERTER': 'batteryInverter', 'RHINO SOLAR DIRECT INVERTER': 'directInverter',
     'PANEL BRAND': 'panelBrand', 'PANEL CAPACITY': 'panelCapacity', 'PANEL QUANTITY': 'panelQuantity',
-    'PANEL TYPE': 'panelTechnology', RATE: 'rate', 'PAYMENT MODE': 'paymentMode', 'RELATION WITH CUSTOMER (CO-APPLICANT)': 'coApplicantRelation'
+    'PANEL TYPE': 'panelTechnology', RATE: 'rate', 'PAYMENT MODE': 'paymentMode', 'SYSTEM TYPE': 'systemType', PHASE: 'phase', CATEGORY: 'category', 'RELATION WITH CUSTOMER (CO-APPLICANT)': 'coApplicantRelation'
   };
   const result: WorkbookRow[] = [];
   for (let n = 2; n <= sheet.rowCount; n++) {
@@ -113,9 +113,10 @@ export async function readWorkbook(buffer: Buffer): Promise<WorkbookRow[]> {
     }
     if (customer.email && (String(customer.email).length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(customer.email)))) errors.push('Email address is invalid');
     for (const field of ['district', 'state']) if (String(customer[field] ?? '').length > 120) errors.push(`${field}: value is too long`);
-    for (const field of ['panelBrand', 'panelQuantity', 'panelCapacity', 'panelTechnology', 'rate', 'batteryInverter', 'directInverter', 'paymentMode']) if (String(customer[field] ?? '').length > 120) errors.push(`${field}: value is too long`);
+    for (const field of ['panelBrand', 'panelQuantity', 'panelCapacity', 'panelTechnology', 'rate', 'batteryInverter', 'directInverter', 'paymentMode', 'systemType', 'phase', 'category']) if (String(customer[field] ?? '').length > 120) errors.push(`${field}: value is too long`);
     if (customer.panelQuantity && !/^[1-9]\d{0,8}$/.test(String(customer.panelQuantity))) errors.push('Panel quantity must be a positive whole number');
-    for (const field of ['panelCapacity', 'rate']) if (customer[field] && (!/^\d+(?:\.\d+)?$/.test(String(customer[field])) || !Number.isFinite(Number(customer[field])) || Number(customer[field]) <= 0)) errors.push(`${field} must be a positive number`);
+    if (customer.panelCapacity && (!/^\d+(?:\.\d+)?$/.test(String(customer.panelCapacity)) || !Number.isFinite(Number(customer.panelCapacity)) || Number(customer.panelCapacity) <= 0)) errors.push('panelCapacity must be a positive number');
+    if (customer.rate && (!/^\d{1,13}(?:\.\d{1,2})?$/.test(String(customer.rate)) || Number(customer.rate) <= 0)) errors.push('rate must be a positive system price with at most two decimal places');
     for (const field of ['batteryInverter', 'directInverter']) if (customer[field] && !['Yes', 'No'].includes(String(customer[field]))) errors.push(`${field} must be Yes or No`);
     if (customer.paymentMode && !['Cash', 'Bank Loan'].includes(String(customer.paymentMode))) errors.push('Payment mode must be Cash or Bank Loan');
     const importKey = customerImportKey(String(customer.customerName ?? ''), String(customer.mobileNumber ?? ''));

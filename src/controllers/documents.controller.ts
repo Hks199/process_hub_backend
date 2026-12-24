@@ -39,8 +39,8 @@ export const getApiCasesByidDocuments: RequestHandler = async (req, res) => {
   const management = !['CP', 'VDR'].includes(actor(req).role) && item.customerSource === 'MANAGEMENT' ? await CustomerDocumentModel.find({ customer: item.customer }).select('documentType fileName mimeType verificationStatus uploadedAt').lean() : [];
   const decisions = new Map((item.adminReview?.documentReviews ?? []).map(review => [review.document.toString(), review.decision]));
   const documents = [...management.map(d => ({ ...d, verificationStatus: decisions.get(d._id.toString()) ?? 'PENDING' })), ...item.documents.filter(d => actor(req).role !== 'VDR' || d.documentType === 'VENDOR_QUOTATION').filter(d => actor(req).role !== 'CP' || ['NAME_CHANGE_PROOF', 'NAME_REQUESTED_DOCUMENT', 'DISBURSEMENT_PROOF', 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION', 'VENDOR_QUOTATION', ...(canViewDiscomTaskDocument(item, actor(req)) ? ['PPA_AGREEMENT','ODISHA_INSPECTION_REPORT'] : [])].includes(d.documentType)).filter(d => d.documentType !== 'DISBURSEMENT_PROOF' || ['MD', 'PC', 'BH', 'ABDH', 'DISCOM', 'BE', 'CP'].includes(actor(req).role)).filter(d => !['PPA_AGREEMENT', 'CSPDCL_APPLICATION', 'ODISHA_INSPECTION_REPORT'].includes(d.documentType) || ['MD', 'PC', 'AH', 'AE', 'DISCOM', 'BH', 'ABDH'].includes(actor(req).role) || (['CP', 'BE'].includes(actor(req).role) && d.documentType !== 'CSPDCL_APPLICATION' && canViewDiscomTaskDocument(item, actor(req)))).map(d => ({ _id: d._id, documentType: d.documentType, fileName: d.fileName, mimeType: d.mimeType, isCurrentDisbursementProof: d.documentType === 'DISBURSEMENT_PROOF' && currentDisbursementProof(item)?._id.toString() === d._id.toString(), verificationStatus: d.documentType === 'DISBURSEMENT_PROOF' ? (item.disbursementProofReview?.document?.toString() === d._id.toString() ? item.disbursementProofReview?.decision ?? 'PENDING' : 'PENDING') : d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' ? (item.bankApprovalReview?.document?.toString() === d._id.toString() ? item.bankApprovalReview?.decision ?? 'PENDING' : 'PENDING') : d.documentType === 'VENDOR_QUOTATION' ? (item.vendorQuotationReview?.document?.toString() === d._id.toString() ? item.vendorQuotationReview?.decision ?? 'PENDING' : 'PENDING') : decisions.get(d._id.toString()) ?? 'PENDING', uploadedAt: d.updatedAt, source: d.source }))];
-  // Keep the original records for audit; assigned executives see one current PPA.
-  if (['CP', 'BE'].includes(actor(req).role)) {
+  // Keep all saved records for audit, but show one current PPA in the document list.
+  {
     const agreements = documents.filter(document => document.documentType === 'PPA_AGREEMENT');
     if (agreements.length > 1) {
       const score = (document: typeof agreements[number]) => ({ pdf: document.mimeType === 'application/pdf' || /\.pdf$/i.test(document.fileName ?? '') ? 1 : 0, time: document.uploadedAt ? new Date(document.uploadedAt).getTime() : 0 });
@@ -74,7 +74,7 @@ export const getApiCasesByidDocumentsBydocumentId: RequestHandler = async (req, 
 };
 
 export const postApiCasesByidPpa: RequestHandler = async (req, res) => {
-  const user = actor(req); requireRole(user, 'PC', 'BH');
+  const user = actor(req); requireRole(user, 'PC', 'BH', 'MD');
   const item = await getCase(req);
   if (item.status !== 'DCR_DONE' && !item.history.some(entry => entry.toStatus === 'DCR_DONE')) fail(400, 'PPA is available after DCR is completed');
   const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).lean() : await CustomerModel.findById(item.customer).lean();
@@ -104,7 +104,7 @@ export const postApiCasesByidPpa: RequestHandler = async (req, res) => {
 };
 
 export const postApiCasesByidCspdclApplication: RequestHandler = async (req, res) => {
-  const user = actor(req); requireRole(user, 'PC');
+  const user = actor(req); requireRole(user, 'PC', 'MD');
   const item = await getCase(req);
   if (item.status !== 'DCR_DONE' && !item.history.some(entry => entry.toStatus === 'DCR_DONE')) fail(400, 'Application is available after DCR is completed');
   const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).lean() : await CustomerModel.findById(item.customer).lean();
@@ -163,10 +163,10 @@ export const postApiCasesByidUploads: RequestHandler = async (req, res) => {
   if (!['image/jpeg', 'image/png', 'image/webp', ...(kind === 'UNLOADING_VIDEO' ? ['video/mp4', 'video/quicktime'] : []), ...(['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT', 'LOGIN_CERTIFICATE', 'NAME_CHANGE_PROOF', 'NAME_REQUESTED_DOCUMENT', 'DISBURSEMENT_PROOF', 'PANEL_SERIAL_PROOF', 'INVERTER_SERIAL_PROOF'].includes(kind) ? ['application/pdf'] : [])].includes(contentType)) fail(400, 'Unsupported file type');
   if (kind === 'UNLOADING_VIDEO' && !['video/mp4', 'video/quicktime'].includes(contentType)) fail(400, 'Choose an MP4 or MOV video');
   if (['UNLOADED_MATERIAL_PHOTO', 'UNLOADED_SITE_PHOTO'].includes(kind) && !['image/jpeg', 'image/png', 'image/webp'].includes(contentType)) fail(400, 'Choose a JPEG, PNG or WebP photo');
-  if (['UNLOADED_MATERIAL_PHOTO', 'UNLOADED_SITE_PHOTO', 'UNLOADING_VIDEO'].includes(kind)) { requireRole(user, 'VDR'); if (item.status !== 'MATERIAL_DISPATCHED') fail(400, 'Unloading upload is unavailable at this stage'); }
+  if (['UNLOADED_MATERIAL_PHOTO', 'UNLOADED_SITE_PHOTO', 'UNLOADING_VIDEO'].includes(kind)) { requireRole(user, 'VDR', 'MD'); if (item.status !== 'MATERIAL_DISPATCHED') fail(400, 'Unloading upload is unavailable at this stage'); }
   else if (kind === 'INSTALLATION_PHOTO') { requireRole(user, 'OE', 'OH', 'MD', 'PC'); if (!['MATERIAL_UNLOADED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS'].includes(item.status)) fail(400, 'Upload is unavailable at this stage'); }
   else if (['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'].includes(kind)) { requireRole(user, 'VDR', 'MD', 'PC'); if (item.status !== 'INSTALLATION_DONE') fail(400, 'Upload is unavailable at this stage'); }
-  else if (['PANEL_SERIAL_PROOF', 'INVERTER_SERIAL_PROOF'].includes(kind)) { requireRole(user, 'VDR'); if (!['SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(item.status)) fail(400, 'Serial number upload is unavailable at this stage'); }
+  else if (['PANEL_SERIAL_PROOF', 'INVERTER_SERIAL_PROOF'].includes(kind)) { requireRole(user, 'VDR', 'MD'); if (!['SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(item.status)) fail(400, 'Serial number upload is unavailable at this stage'); }
   else if (kind === 'LOGIN_CERTIFICATE') { requireRole(user, 'AH', 'AE', 'MD', 'PC'); if (item.status !== 'CUSTOMER_VERIFICATION_DONE') fail(400, 'Upload is unavailable at this stage'); }
   else if (kind === 'NAME_CHANGE_PROOF') { requireRole(user, 'CP', 'BE', 'MD', 'PC'); if (item.status !== 'NAME_CHANGE_IN_PROCESS') fail(400, 'Upload is unavailable at this stage'); }
   else if (kind === 'DISBURSEMENT_PROOF') { requireRole(user, 'CP', 'BE', 'MD', 'PC'); if (!isAssigned(user.role, user.id, item)) fail(403, 'Only the assigned bank team member can upload the disbursement proof'); if (!['LOAN_SANCTION_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status)) fail(400, 'Upload is unavailable at this stage'); }
@@ -256,7 +256,7 @@ const installationCategories = ['PANELS', 'INVERTER', 'MOUNTING', 'WIRING', 'EAR
 
 /** Store the inspection report supplied by the operations team. */
 export const putApiCasesByidOdishaInspection: RequestHandler = async (req, res) => {
-  const user = actor(req); requireRole(user, 'BH');
+  const user = actor(req); requireRole(user, 'BH', 'MD');
   const item = await getCase(req);
   if (item.status !== 'DCR_DONE') fail(400, 'Inspection report is available at DCR Done');
   const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).lean() : await CustomerModel.findById(item.customer).lean();

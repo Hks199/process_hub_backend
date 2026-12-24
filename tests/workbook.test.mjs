@@ -35,13 +35,19 @@ test('template and parser cover customer form fields and account emails', async 
   await book.xlsx.load(await customerTemplate());
   const sheet = book.getWorksheet('Customers');
   const headers = sheet.getRow(1).values;
-  for (const header of ['SITE ADDRESS', 'PAYMENT MODE', 'CHANNEL PARTNER EMAIL', 'RELATIONSHIP MANAGER EMAIL', 'PANEL BRAND', 'PANEL QUANTITY', 'PANEL CAPACITY', 'PANEL TYPE', 'RATE', 'BATTERY INVERTER', 'RHINO SOLAR DIRECT INVERTER']) assert.ok(headers.includes(header), header);
+  for (const header of ['SITE ADDRESS', 'PAYMENT MODE', 'SYSTEM TYPE', 'PHASE', 'CATEGORY', 'SALES PERSON NAME', 'SALES PERSON MOBILE NO.', 'CHANNEL PARTNER EMAIL', 'RELATIONSHIP MANAGER EMAIL', 'PANEL BRAND', 'PANEL QUANTITY', 'PANEL CAPACITY', 'PANEL TYPE', 'RATE', 'BATTERY INVERTER', 'RHINO SOLAR DIRECT INVERTER']) assert.ok(headers.includes(header), header);
   const row = sheet.getRow(2);
-  for (const [header, value] of Object.entries({ 'CUSTOMER NAME': 'Test', 'CUSTOMER MOBILE NO.': '9999999999', 'SITE ADDRESS': 'Example', 'PAYMENT MODE': 'Bank Loan', 'CHANNEL PARTNER EMAIL': 'CP@example.com', 'RELATIONSHIP MANAGER EMAIL': 'rm@example.com', 'PANEL QUANTITY': '4', 'PANEL CAPACITY': '550', RATE: '12000', 'BATTERY INVERTER': 'Yes' })) row.getCell(headers.indexOf(header)).value = value;
+  for (const [header, value] of Object.entries({ 'CUSTOMER NAME': 'Test', 'CUSTOMER MOBILE NO.': '9999999999', 'SITE ADDRESS': 'Example', 'PAYMENT MODE': 'Bank Loan', 'SYSTEM TYPE': 'On Grid', 'PHASE': 'Single', 'CATEGORY': 'Residential', 'SALES PERSON NAME': 'Advisor', 'SALES PERSON MOBILE NO.': '9999999998', 'CHANNEL PARTNER EMAIL': 'CP@example.com', 'RELATIONSHIP MANAGER EMAIL': 'rm@example.com', 'PANEL QUANTITY': '4', 'PANEL CAPACITY': '550', RATE: '12000', 'BATTERY INVERTER': 'Yes' })) row.getCell(headers.indexOf(header)).value = value;
   const [parsed] = await readWorkbook(Buffer.from(await book.xlsx.writeBuffer()));
   assert.deepEqual(parsed.errors, []);
   assert.equal(parsed.customer.siteAddress, 'Example');
   assert.equal(parsed.customer.paymentMode, 'Bank Loan');
+  assert.equal(parsed.customer.systemType, 'On Grid');
+  assert.equal(parsed.customer.phase, 'Single');
+  assert.equal(parsed.customer.category, 'Residential');
+  assert.equal(parsed.customer.rate, '12000');
+  assert.equal(parsed.customer.salesPersonName, 'Advisor');
+  assert.equal(parsed.customer.salesPersonMobile, '9999999998');
   assert.deepEqual(parsed.assigneeEmails, { CP: 'cp@example.com', RM: 'rm@example.com' });
 });
 
@@ -59,4 +65,13 @@ test('advanced stages are rejected instead of silently importing as Admin Review
   sheet.addRow(['Example', '9999999999', 'PHS Done']);
   const [row] = await readWorkbook(Buffer.from(await book.xlsx.writeBuffer()));
   assert.ok(row.errors.some(error => error.includes('not yet supported')));
+});
+
+
+test('workbook rejects a system price with fractional paise', async () => {
+  const book = new ExcelJS.Workbook(); const sheet = book.addWorksheet('Customers');
+  sheet.addRow(['CUSTOMER NAME', 'CUSTOMER MOBILE NO.', 'RATE']);
+  sheet.addRow(['Test', '9999999999', '12000.001']);
+  const [row] = await readWorkbook(Buffer.from(await book.xlsx.writeBuffer()));
+  assert.ok(row.errors.some(error => error.includes('at most two decimal places')));
 });

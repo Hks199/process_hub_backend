@@ -26,3 +26,8 @@ export function loanSummary(sanctioned: number, verified: number, pending: numbe
     disbursementStatus: verified === 0 ? 'NOT_DISBURSED' : verified === sanctioned ? 'FULLY_DISBURSED' : 'PARTIALLY_DISBURSED'
   };
 }
+
+/** MD may verify their own submission; other verifiers must be a different user. */
+export function canVerifyDisbursement(role: string, submitterId: string, verifierId: string): boolean {
+  return !!submitterId && !!verifierId && (role === 'MD' || submitterId !== verifierId);
+}

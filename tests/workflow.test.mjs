@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loginSelector, normalizeMobile, normalizeEmployeeId } from '../dist/process/identity.js';
 import { currentDepartments, currentResponsibleRoles } from '../dist/process/tasks.js';
-import { loanSummary } from '../dist/process/money.js';
+import { canVerifyDisbursement, loanSummary } from '../dist/process/money.js';
 import { matchesFileSignature } from '../dist/process/file-signature.js';
 import { parseMeteringDetails } from '../dist/process/metering.js';
 import { parseSubsidyDetails } from '../dist/process/subsidy.js';
@@ -33,11 +33,13 @@ test('installation uploads reject files that do not match their declared type', 
   assert.equal(matchesFileSignature(Buffer.from('not an image'), 'image/png'), false);
 });
 
-test('only Operation Head can process dispatch', () => {
-  for (const role of ['AOH', 'MD', 'PC']) {
+test('Operation Head and Managing Director can process dispatch', () => {
+  for (const role of ['AOH', 'PC']) {
     assert.ok(!availableTransitions('DISBURSEMENT_DONE', role, true, false).includes('SEND_TO_VENDOR'));
     assert.throws(() => validateTransition({from:'DISBURSEMENT_DONE',to:'SEND_TO_VENDOR',role,assigned:true}));
   }
+  assert.ok(availableTransitions('DISBURSEMENT_DONE', 'MD', true, false).includes('SEND_TO_VENDOR'));
+  assert.doesNotThrow(() => validateTransition({from:'DISBURSEMENT_DONE',to:'SEND_TO_VENDOR',role:'MD',assigned:true}));
   assert.ok(availableTransitions('DISBURSEMENT_DONE', 'OH', true, false).includes('SEND_TO_VENDOR'));
   assert.doesNotThrow(() => validateTransition({from:'DISBURSEMENT_DONE',to:'SEND_TO_VENDOR',role:'OH',assigned:true}));
 });
@@ -153,7 +155,14 @@ test('workflow overview stages follow role responsibilities while preserving cas
   assert.ok(overviewCaseStages('BE', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('NAME_CORRECTION_IN_PROCESS'));
   assert.ok(overviewCaseStages('BE', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('DCR_DONE'));
   assert.ok(overviewCaseStages('VDR', 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('DCR_DONE'));
-  assert.ok(!availableTransitions('INSTALLATION_DONE', 'MD', true, true).includes('DCR_DONE'));
+  assert.ok(availableTransitions('INSTALLATION_DONE', 'MD', true, true).includes('DCR_DONE'));
+  assert.ok(availableTransitions('GENERATION_METER_ISSUED', 'MD', true, true).includes('GENERATION_METER_INSTALLATION_DONE'));
+  assert.ok(availableTransitions('GENERATION_METER_INSTALLATION_DONE', 'MD', true, true).includes('INVERTER_ON'));
+  assert.doesNotThrow(() => validateTransition({from:'GENERATION_METER_ISSUED',to:'GENERATION_METER_INSTALLATION_DONE',role:'MD',assigned:true}));
+  assert.doesNotThrow(() => validateTransition({from:'GENERATION_METER_INSTALLATION_DONE',to:'INVERTER_ON',role:'MD',assigned:true}));
+  assert.throws(() => validateTransition({from:'INSTALLATION_DONE',to:'DCR_DONE',role:'MD',assigned:true}));
+  assert.doesNotThrow(() => validateTransition({from:'INSTALLATION_DONE',to:'DCR_DONE',role:'MD',assigned:true,attachmentKeys:['dcr']}));
+  assert.throws(() => validateTransition({from:'ADMIN_REVIEW',to:'INVERTER_ON',role:'MD',assigned:true}));
   assert.ok(availableTransitions('INSTALLATION_DONE', 'VDR', true, true).includes('DCR_DONE'));
   for (const role of ['OH', 'AOH']) assert.ok(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('SEND_TO_VENDOR'), role);
   for (const role of ['VDR', 'OH', 'AOH']) assert.ok(overviewCaseStages(role, 'aaaaaaaaaaaaaaaaaaaaaaaa').includes('MATERIAL_DISPATCHED'), role);
@@ -306,4 +315,55 @@ test('BH and DISCOM have equivalent case visibility and workflow transitions', (
   }
   assert.doesNotThrow(() => validateTransition({from: 'NAME_DOCUMENT_REQUIRED', to: 'NAME_DOCUMENT_PROVIDED', role: 'BH', assigned: false}));
   assert.doesNotThrow(() => validateTransition({from: 'DISBURSEMENT_SUBMITTED', to: 'DISBURSEMENT_DONE', role: 'DISCOM', assigned: false}));
+});
+
+
+test('MD can verify their own disbursement while other verifiers remain separate', () => {
+  assert.equal(canVerifyDisbursement('MD', 'user1', 'user1'), true);
+  assert.equal(canVerifyDisbursement('BH', 'user1', 'user1'), false);
+  assert.equal(canVerifyDisbursement('ABDH', 'user1', 'user1'), false);
+  assert.equal(canVerifyDisbursement('BH', 'user1', 'user2'), true);
+  assert.equal(canVerifyDisbursement('MD', '', 'user1'), false);
+});
+
+test('MD assigns DISCOM and meter work to the correct task with state document checks', async () => {
+  const { assignmentRouting } = await import('../dist/process/assignment-routing.js');
+  for (const role of ['MD', 'BH', 'ABDH']) {
+    assert.deepEqual(assignmentRouting('DCR_DONE', 'CP', role, true), { dcrAssignment: true, discomTaskAssignment: true, meterAssignment: false, canAssignMeter: true });
+  }
+  assert.equal(assignmentRouting('NAME_CHANGE', 'BE', 'MD', true).discomTaskAssignment, true);
+  assert.equal(assignmentRouting('GENERATION_METER_ISSUED', 'OE', 'MD', true).canAssignMeter, true);
+  assert.equal(assignmentRouting('GENERATION_METER_ISSUED', 'OE', 'AH', true).canAssignMeter, false);
+  assert.equal(assignmentRouting('BANK_LOAN_DONE', 'CP', 'MD', false).discomTaskAssignment, false);
+});
+
+test('MD can advance each ordinary step without assuming another role', () => {
+  const edges = [
+    ['ADMIN_REVIEW','QUOTATION_SENT'], ['QUOTATION_SENT','CUSTOMER_VERIFICATION_DONE'],
+    ['CUSTOMER_VERIFICATION_DONE','LOGIN_DONE'], ['LOGIN_DONE','BANK_LOAN_DONE'],
+    ['LOGIN_DONE','NAME_CHANGE'], ['NAME_CHANGE','NAME_DOCUMENT_SUBMITTED_TO_DISCOM'],
+    ['NAME_DOCUMENT_SUBMITTED_TO_DISCOM','NAME_CHANGE_IN_PROCESS'], ['NAME_CHANGE_IN_PROCESS','NAME_MODIFICATION_DONE'],
+    ['LOGIN_DONE','BANK_LOAN_DONE_WITH_NAME_CORRECTION'], ['BANK_LOAN_DONE_WITH_NAME_CORRECTION','NAME_CORRECTION_IN_PROCESS'],
+    ['NAME_CORRECTION_IN_PROCESS','NAME_CORRECTION_DONE'], ['NAME_CORRECTION_DONE','BANK_LOAN_DONE'],
+    ['BANK_LOAN_DONE','DOCUMENT_SUBMITTED_TO_BANK'], ['DOCUMENT_SUBMITTED_TO_BANK','PHS_DONE'],
+    ['PHS_DONE','LOAN_SANCTION_DONE'], ['LOAN_SANCTION_DONE','DISBURSEMENT_SUBMITTED'],
+    ['DISBURSEMENT_SUBMITTED','DISBURSEMENT_DONE'], ['DISBURSEMENT_DONE','SEND_TO_VENDOR'],
+    ['SEND_TO_VENDOR','MATERIAL_DISPATCHED'], ['MATERIAL_DISPATCHED','MATERIAL_UNLOADED'],
+    ['MATERIAL_UNLOADED','INSTALLATION_IN_PROCESS'], ['INSTALLATION_DONE','DCR_DONE'],
+    ['DCR_DONE','FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER'],
+    ['FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER','INSPECTION_DONE'],
+    ['INSPECTION_DONE','GENERATION_METER_ISSUED'], ['INSPECTION_DONE','GENERATION_METER_INSTALLATION_DONE'],
+    ['GENERATION_METER_ISSUED','GENERATION_METER_INSTALLATION_DONE'], ['GENERATION_METER_INSTALLATION_DONE','INVERTER_ON']
+  ];
+  for (const [from,to] of edges) {
+    assert.ok(availableTransitions(from,'MD',false,false).includes(to), `${from} -> ${to}`);
+    assert.doesNotThrow(() => validateTransition({from,to,role:'MD',assigned:false,remark:'Completed',utr:'UTR123',loanAmount:100,disbursementAmount:100,attachmentKeys:['proof']}), `${from} -> ${to}`);
+  }
+  assert.throws(() => validateTransition({from:'ADMIN_REVIEW',to:'DCR_DONE',role:'MD',assigned:true,attachmentKeys:['proof']}));
+});
+
+test('bank readiness explains missing and unverified documents separately', async () => {
+  const { describeBankDocumentReadiness } = await import('../dist/process/document-readiness.js');
+  assert.equal(describeBankDocumentReadiness({missing:['AADHAAR_BACK','BANK_PASSBOOK'],unverified:['PAN']}), 'Missing documents: Aadhaar back, bank passbook. Documents awaiting verification: PAN.');
+  assert.equal(describeBankDocumentReadiness({missing:[],unverified:['ROOF_PHOTO']}), 'Documents awaiting verification: roof photo.');
 });

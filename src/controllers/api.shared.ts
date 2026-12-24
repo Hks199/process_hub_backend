@@ -223,7 +223,7 @@ export async function documentReadiness(item: Awaited<ReturnType<typeof getCase>
 
 
 
-export const customerSummary = 'customerName customerCode mobileNumber siteAddress requiredCapacityKW';
+export const customerSummary = 'customerName customerCode mobileNumber siteAddress requiredCapacityKW district';
 
 export async function populateCustomers<T extends { customerSource?: string | null }>(rows: T[]): Promise<void> {
   await Promise.all([
@@ -249,7 +249,7 @@ export function assistantDispatchReviewReady(item: Awaited<ReturnType<typeof get
   if (review?.customerVerified !== 'YES' || review.vendorVerified !== 'YES' || !review.updatedBy) return false;
   const lastReview = [...item.history].reverse().find(entry => entry.kind === 'REVIEW' && entry.remark === 'Dispatch review updated');
   const actorId = (lastReview?.actor as { _id?: Types.ObjectId } | undefined)?._id ?? lastReview?.actor;
-  return lastReview?.actorRole === 'AOH' && actorId?.toString() === review.updatedBy.toString();
+  return ['AOH', 'MD'].includes(lastReview?.actorRole ?? '') && actorId?.toString() === review.updatedBy.toString();
 }
 
 export async function availableCaseActions(item: Awaited<ReturnType<typeof getCase>>, user: Actor) {
@@ -258,7 +258,7 @@ export async function availableCaseActions(item: Awaited<ReturnType<typeof getCa
   const newInspection = item.status === 'INSPECTION_DONE' && item.history.some(h => h.kind === 'STATUS' && h.toStatus === 'INSPECTION_DONE' && h.fromStatus === 'FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER');
   const newFlow = item.status === 'DCR_DONE' || item.status === 'FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER' || newInspection;
   if (newFlow) {
-    if (!['CP', 'BE'].includes(user.role) || !item.discomAssignee || item.discomAssigneeRole !== user.role || item.discomAssignee.toString() !== user.id) actions = [];
+    if (user.role !== 'MD' && (!['CP', 'BE'].includes(user.role) || !item.discomAssignee || item.discomAssigneeRole !== user.role || item.discomAssignee.toString() !== user.id)) actions = [];
     if (newInspection && actions.length) {
       const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).select('state').lean() : await CustomerModel.findById(item.customer).select('state').lean();
       const state = customer?.state?.trim();

@@ -7,8 +7,9 @@ import { Types } from 'mongoose';
 import { createHash } from 'node:crypto';
 import { isAssigned } from '../process/access.js';
 import { BANK_PDF_CHECKLIST } from '../process/bank-pdf-checklist.js';
+import { describeBankDocumentReadiness } from '../process/document-readiness.js';
 import { parseMeteringDetails } from '../process/metering.js';
-import { toPaise,verifiedPaise } from '../process/money.js';
+import { canVerifyDisbursement,toPaise,verifiedPaise } from '../process/money.js';
 import { ProcessCaseModel } from '../process/process-case.model.js';
 import { ProcessSettingModel } from '../process/process-setting.model.js';
 import { ProcessUserModel } from '../process/process-user.model.js';
@@ -55,7 +56,10 @@ export const transitionCase: RequestHandler = async (req, res) => {
   const storedLoanPaise = item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0);
   const amount = Number(req.body?.disbursementAmount), loanAmount = Number(req.body?.loanAmount);
   const assigned = isAssigned(user.role, user.id, item);
-  if (to === 'BANK_LOAN_DONE' && item.status !== 'BANK_LOAN' && !(await documentReadiness(item)).ready) fail(400, 'Verify Aadhaar front and back, PAN, bank passbook, electricity bill and roof photo before bank processing');
+  if (to === 'BANK_LOAN_DONE' && item.status !== 'BANK_LOAN') {
+    const readiness = await documentReadiness(item);
+    if (!readiness.ready) fail(400, describeBankDocumentReadiness(readiness));
+  }
   let minimumInstallationPhotos = 20;
   if (to === 'INSTALLATION_DONE') {
     const configured = await ProcessSettingModel.findOne({ key: 'min_installation_photos' }).lean();
@@ -181,10 +185,10 @@ export const transitionCase: RequestHandler = async (req, res) => {
     item.pendingDisbursement = { amount: amountPaise / 100, amountPaise, utr, submittedBy: new Types.ObjectId(user.id), submittedAt: new Date(), ...(disbursementDate ? { disbursementDate } : {}) };
   }
   if (to === 'DISBURSEMENT_DONE') {
-    if (!disbursementProofVerified(item)) fail(400, 'BDH or ABDH must verify the current disbursement proof before marking disbursement done');
+    if (!disbursementProofVerified(item)) fail(400, 'MD, BDH or ABDH must verify the current disbursement proof before marking disbursement done');
     if (!item.pendingDisbursement?.amount || !item.pendingDisbursement.utr) fail(400, 'No disbursement awaits verification');
     if (!item.pendingDisbursement.submittedBy) fail(400, 'Disbursement submitter is missing; review the record');
-    if (item.pendingDisbursement.submittedBy.toString() === user.id) fail(403, 'A different user must verify the disbursement');
+    if (!canVerifyDisbursement(user.role, item.pendingDisbursement.submittedBy.toString(), user.id)) fail(403, 'A different user must verify the disbursement');
     const pendingPaise = item.pendingDisbursement.amountPaise ?? toPaise(item.pendingDisbursement.amount);
     if (pendingPaise <= 0 || pendingPaise + totalPaidPaise > storedLoanPaise) fail(400, 'Disbursement exceeds the outstanding loan');
     item.disbursements.push({ amount: pendingPaise / 100, amountPaise: pendingPaise, utr: item.pendingDisbursement.utr, submittedBy: item.pendingDisbursement.submittedBy, ...(item.pendingDisbursement.submittedAt ? { submittedAt: item.pendingDisbursement.submittedAt } : {}), ...(item.pendingDisbursement.disbursementDate ? { disbursementDate: item.pendingDisbursement.disbursementDate } : {}), verifiedBy: new Types.ObjectId(user.id), verifiedAt: new Date() });

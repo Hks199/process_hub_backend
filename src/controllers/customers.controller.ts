@@ -46,13 +46,14 @@ export const postApiProcessCustomers: RequestHandler = async (req, res) => {
     }
   }
   if (optional.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(optional.email)) fail(400, 'Invalid email');
-  for (const field of ['panelBrand', 'panelQuantity', 'panelCapacity', 'panelTechnology', 'rate', 'batteryInverter', 'directInverter', 'paymentMode'] as const) {
+  for (const field of ['panelBrand', 'panelQuantity', 'panelCapacity', 'panelTechnology', 'rate', 'batteryInverter', 'directInverter', 'paymentMode', 'systemType', 'phase', 'category'] as const) {
     const value: unknown = req.body?.[field];
     if (value === undefined || value === null || value === '') continue;
     if (typeof value !== 'string' || value.trim().length > 120) fail(400, `Invalid ${field}`);
     const trimmed = value.trim();
     if (field === 'panelQuantity' && (!/^[1-9]\d{0,8}$/.test(trimmed))) fail(400, 'Panel quantity must be a positive whole number');
-    if ((field === 'panelCapacity' || field === 'rate') && (!/^\d+(?:\.\d+)?$/.test(trimmed) || !Number.isFinite(Number(trimmed)) || Number(trimmed) <= 0)) fail(400, `${field === 'rate' ? 'Rate' : 'Panel capacity'} must be a positive number`);
+    if (field === 'panelCapacity' && (!/^\d+(?:\.\d+)?$/.test(trimmed) || !Number.isFinite(Number(trimmed)) || Number(trimmed) <= 0)) fail(400, 'Panel capacity must be a positive number');
+    if (field === 'rate' && (!/^\d{1,13}(?:\.\d{1,2})?$/.test(trimmed) || Number(trimmed) <= 0)) fail(400, 'System price must be positive with at most two decimal places');
     if ((field === 'batteryInverter' || field === 'directInverter') && !['Yes','No'].includes(trimmed)) fail(400, `Invalid ${field}`);
     if (field === 'paymentMode' && !['Cash', 'Bank Loan'].includes(trimmed)) fail(400, 'Payment mode must be Cash or Bank Loan');
     optional[field] = trimmed;
@@ -115,13 +116,21 @@ export const patchApiCasesByidCustomer: RequestHandler = async (req, res) => {
     if (typeof value !== 'string' || value.trim().length > max) fail(400, `Invalid ${field}`);
     next[field] = value.trim();
   }
+  for (const field of ['systemType', 'phase', 'category', 'rate'] as const) {
+    const value: unknown = req.body?.[field];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || value.trim().length > 120) fail(400, `Invalid ${field}`);
+    const trimmed = value.trim();
+    if (field === 'rate' && trimmed && (!/^\d{1,13}(?:\.\d{1,2})?$/.test(trimmed) || Number(trimmed) <= 0)) fail(400, 'System price must be positive with at most two decimal places');
+    next[field] = trimmed;
+  }
   if (!next.customerName || !normalizeMobile(next.mobileNumber as string)) fail(400, 'A valid customer name and mobile number are required');
   if (next.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next.email as string)) fail(400, 'Invalid email');
   const capacity: unknown = req.body?.requiredCapacityKW;
   if (capacity !== null && (typeof capacity !== 'number' || !Number.isFinite(capacity) || capacity <= 0)) fail(400, 'Capacity must be a positive number');
   const previous = customer.toObject() as unknown as Record<string, unknown>;
   const before: Record<string, unknown> = {}, after: Record<string, unknown> = {};
-  for (const field of [...fields.map(([name])=>name), 'requiredCapacityKW']) {
+  for (const field of [...fields.map(([name])=>name), ...(['systemType','phase','category','rate'] as const).filter(field => field in next), 'requiredCapacityKW']) {
     const value = field === 'requiredCapacityKW' ? capacity : next[field];
     if ((previous[field] ?? '') !== (value ?? '')) { before[field]=previous[field] ?? null; after[field]=value; }
   }

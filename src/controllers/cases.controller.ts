@@ -15,6 +15,7 @@ import { ProcessUserModel } from '../process/process-user.model.js';
 import { type ProcessRole } from '../process/roles.js';
 import { currentResponsibleRoles } from '../process/tasks.js';
 import { availableTransitions,type ProcessStatus } from '../process/workflow.js';
+import { assignmentRouting } from '../process/assignment-routing.js';
 import { availableCaseActions,actor,assistantDispatchReviewReady,bankApprovalVerified,vendorQuotationVerified,currentDisbursementProof,disbursementProofVerified,caseResponse,dateOnly,documentReadiness,fail,getCase,id,notifyCase,populateCustomers,requireRole,resolveActivityNames,text } from './api.shared.js';
 
 export const getApiCases: RequestHandler = async (req, res) => {
@@ -198,7 +199,7 @@ export const getApiCasesByid: RequestHandler = async (req, res) => {
   // Both computations read the unpopulated case. Do them before population, concurrently.
   const [actions, readiness] = await Promise.all([availableCaseActions(item, user), adminView ? documentReadiness(item) : Promise.resolve(undefined)]);
   const customerFields = (adminView || user.role === 'ACCOUNTANT')
-    ? 'customerName customerCode mobileNumber alternateNumber siteAddress requiredCapacityKW panelBrand panelQuantity panelCapacity panelTechnology rate batteryInverter directInverter systemType phase category paymentMode district state email remark coApplicantName coApplicantRelation editHistory __v'
+    ? 'customerName customerCode mobileNumber alternateNumber siteAddress requiredCapacityKW panelBrand panelQuantity panelCapacity panelTechnology rate batteryInverter directInverter systemType phase category paymentMode district state email remark salesPersonName salesPersonMobile coApplicantName coApplicantRelation editHistory __v'
     : 'customerName customerCode mobileNumber siteAddress requiredCapacityKW panelBrand panelQuantity panelCapacity panelTechnology batteryInverter directInverter systemType phase district state';
   const peoplePaths = ['assignedAE', 'assignedABDH', 'assignedBE', 'assignedAOH', 'assignedOE', 'generationMeterAssignee', 'assignedVendor', 'selectedVendor', 'assignedCP', 'assignedRM', 'bankAssignee', 'discomAssignee'].map(path => ({ path, select: path === 'selectedVendor' && ['OH', 'AOH', 'MD', 'PC'].includes(user.role) ? 'name role mobile' : 'name role' }));
   const paymentPaths = ['MD', 'PC', 'BH', 'ABDH', 'DISCOM', 'BE', 'VDR', 'ACCOUNTANT'].includes(user.role) ? ['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: 'name role' })) : [];
@@ -229,7 +230,7 @@ export const putApiCasesByidBankChecklist: RequestHandler = async (req, res) => 
 export const postApiCasesByidReview: RequestHandler = async (req, res) => {
   const reviewer = actor(req); requireRole(reviewer, 'MD', 'PC', 'AH', 'BH'); const item = await getCase(req);
   const documentId = req.body?.documentId ? id(req.body.documentId) : undefined;
-  if (reviewer.role === 'BH' || reviewer.role === 'ABDH' || reviewer.role === 'DISCOM') {
+  if (['BH','ABDH','DISCOM'].includes(reviewer.role) || (reviewer.role === 'MD' && documentId && item.documents.some(d => d._id.toString() === documentId && ['DIGITAL_APPROVAL_LETTER_AND_QUOTATION','VENDOR_QUOTATION','DISBURSEMENT_PROOF'].includes(d.documentType)))) {
     if (documentId && item.status === 'DISBURSEMENT_SUBMITTED') {
       const proof = currentDisbursementProof(item);
       if (!proof || proof._id.toString() !== documentId) fail(404, 'Current disbursement proof not found');
@@ -295,7 +296,8 @@ export const postApiCasesByidVerifyDocuments: RequestHandler = async (req, res) 
     if (!document && !managed) fail(404, 'A selected document is no longer available');
     const type = document?.documentType ?? managed?.documentType ?? '';
     if (excluded.includes(type)) fail(403, 'A selected document cannot be verified');
-    if (bankReviewer) {
+    const isBankReview = bankReviewer || (user.role === 'MD' && special.includes(type));
+    if (isBankReview) {
       if (!document || !special.includes(type)) fail(403, 'A selected document cannot be verified by your role');
       if (type === 'DISBURSEMENT_PROOF') {
         if (item.status !== 'DISBURSEMENT_SUBMITTED' || currentDisbursementProof(item)?._id.toString() !== documentId) fail(409, 'The disbursement proof is no longer current');
@@ -309,7 +311,7 @@ export const postApiCasesByidVerifyDocuments: RequestHandler = async (req, res) 
       if (special.includes(type)) fail(403, 'A selected document must be reviewed by Bank and DISCOM Head');
       if (latest.has(documentId)) fail(409, 'A selected document has already been reviewed');
     }
-    reviews.push({ id: documentId, type, bank: bankReviewer });
+    reviews.push({ id: documentId, type, bank: isBankReview });
   }
   for (const document of reviews) {
     const review = { document: new Types.ObjectId(document.id), decision: 'VERIFIED' as const, remark, reviewedBy: new Types.ObjectId(user.id), reviewedAt: new Date() };
@@ -349,10 +351,8 @@ export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
   if (target === 'AOH' && !['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE', 'MATERIAL_DISPATCHED', 'MATERIAL_UNLOADED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'INSTALLATION_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED'].includes(item.status)) fail(400, 'Assistant Operation Head assignment is unavailable at this stage');
   if (target === 'OE' && !['MATERIAL_DISPATCHED', 'MATERIAL_UNLOADED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'GENERATION_METER_ISSUED', 'GENERATION_METER_INSTALLATION_DONE'].includes(item.status)) fail(400, 'Assign an operation executive after material dispatch');
   if (target === 'VDR' && (!['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(item.status) || verifiedPaise(item.disbursements) <= 0)) fail(400, 'Vendor assignment requires a verified disbursement');
-  const dcrAssignment = ['DCR_DONE', 'FILE_SUBMITTED_TO_DISCOM_FOR_GENERATION_METER', 'GENERATION_METER_ISSUED', 'GENERATION_METER_INSTALLATION_DONE', 'NET_METERING_IN_PROCESS', 'NET_METERING_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED', 'INSPECTION_DONE', 'GENERATION_METER_ON'].includes(item.status) && ['CP', 'BE'].includes(target) && ['BH', 'ABDH', 'DISCOM'].includes(user.role);
-  const meterAssignment = target === 'OE' && ['GENERATION_METER_ISSUED', 'GENERATION_METER_INSTALLATION_DONE'].includes(item.status);
-  if (meterAssignment && !['OH', 'AOH'].includes(user.role)) fail(403, 'Only OH or AOH can assign generation meter installation');
-  const discomTaskAssignment = discomAssignment && ['CP', 'BE'].includes(target) && ['BH', 'ABDH', 'DISCOM'].includes(user.role);
+  const { dcrAssignment, meterAssignment, discomTaskAssignment, canAssignMeter } = assignmentRouting(item.status, target, user.role, discomAssignment);
+  if (!canAssignMeter) fail(403, 'Only MD, OH or AOH can assign generation meter installation');
   if (dcrAssignment) {
     const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).select('state').lean() : await CustomerModel.findById(item.customer).select('state').lean();
     if (!customer) fail(400, 'Customer details are unavailable');

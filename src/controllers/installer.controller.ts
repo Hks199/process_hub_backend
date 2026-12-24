@@ -13,7 +13,7 @@ import { actor, bucket, fail, getCase, id, notifyTransition, s3 } from './api.sh
 let indexReady: Promise<unknown> | undefined;
 function ensureIndex() { return indexReady ??= InstallerSession.createIndexes().catch(error => { indexReady = undefined; throw error; }); }
 const permitted = ['MATERIAL_UNLOADED', 'INSTALLATION_IN_PROCESS', 'INSTALLATION_HOLD'];
-function staff(req: Request) { const user = actor(req); if (!['OH', 'AOH'].includes(user.role)) fail(403, 'Only the operations team can manage installer links'); return user; }
+function staff(req: Request) { const user = actor(req); if (!['OH', 'AOH', 'MD'].includes(user.role)) fail(403, 'Only the operations team can manage installer links'); return user; }
 async function minimum() {
   const setting = await ProcessSettingModel.findOne({ key: 'min_installation_photos' }).lean();
   if (!setting) return 20;

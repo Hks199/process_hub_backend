@@ -5,7 +5,7 @@ import { migrateLegacyMaterialSettings } from '../services/material-master-migra
 import { actor,caseResponse,fail,getCase,notifyCase,requireRole,text } from './api.shared.js';
 
 export const putApiCasesByidDispatchReview: RequestHandler = async (req, res) => {
-  const user = actor(req); requireRole(user, 'AOH'); const item = await getCase(req);
+  const user = actor(req); requireRole(user, 'AOH', 'MD'); const item = await getCase(req);
   if (item.status !== 'DISBURSEMENT_DONE') fail(400, 'Dispatch review is available after disbursement');
   if (!Number.isSafeInteger(req.body?.expectedVersion) || req.body.expectedVersion !== (item.__v ?? 0)) fail(409, 'The case changed; reload and review it');
   const solar = req.body?.solar;
@@ -23,7 +23,7 @@ export const putApiCasesByidDispatchReview: RequestHandler = async (req, res) =>
   const before = item.dispatchReview ? { solar: item.dispatchReview.solar, customerVerified: item.dispatchReview.customerVerified, vendorVerified: item.dispatchReview.vendorVerified } : undefined;
   item.set('dispatchReview', { solar: values, customerVerified, vendorVerified, conversationNotes: req.body.conversationNotes.trim(), updatedBy: new Types.ObjectId(user.id), updatedAt: new Date() });
   item.history.push({ kind: 'REVIEW', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, at: new Date(), remark: 'Dispatch review updated', before, after: { solar: values, customerVerified, vendorVerified } });
-  if (customerVerified === 'YES' && vendorVerified === 'YES') notifyCase(item, 'Assistant Operation Head completed the dispatch review', 'OH');
+  if (customerVerified === 'YES' && vendorVerified === 'YES') notifyCase(item, user.role === 'AOH' ? 'Assistant Operation Head completed the dispatch review' : 'Managing Director completed the dispatch review', 'OH');
   await item.save(); res.json(caseResponse(item, user));
 };
 

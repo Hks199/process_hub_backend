@@ -25,11 +25,15 @@ export const createQuotation:RequestHandler=async(req,res)=>{
   const capacityText=required('capacity',String(customer.requiredCapacityKW??''),20),capacity=Number(capacityText);
   if(!Number.isFinite(capacity)||capacity<=0||capacity>100000)fail(400,'Enter valid capacity in kW');
   let pricePaise:number, centralPaise:number, statePaise:number;
-  try{pricePaise=toPaise(input.price);const subsidy=subsidyFor(c,state,capacity);centralPaise=subsidy.central;statePaise=subsidy.state}catch(error){return fail(400,(error as Error).message)}
+  try{pricePaise=toPaise(input.price ?? customer.rate);const subsidy=subsidyFor(c,state,capacity);centralPaise=subsidy.central;statePaise=subsidy.state}catch(error){return fail(400,(error as Error).message)}
   if(pricePaise<=0||centralPaise+statePaise>pricePaise)fail(400,'Price must be positive and at least the total subsidy');
   const date=dateOnly(required('date','',10));const until=new Date(date.getTime()+c.validityDays*86400000);
   const number=`QTN-${date.toISOString().slice(0,10)}-${randomUUID().slice(0,8).toUpperCase()}`;
-  const q={number,date:date.toISOString().slice(0,10),validTill:until.toISOString().slice(0,10),name,phone,address,state,capacity:capacityText,systemType:required('systemType','On-Grid Rooftop'),phase:required('phase'),category:required('category'),panel:required('panel'),inverter:required('inverter'),battery:required('battery','Not Included'),payment:required('payment',customer.paymentMode),advisor:required('advisor',user.name),advisorPhone:required('advisorPhone'),remark:text(input.remark,300),pricePaise,centralPaise,statePaise};
+  const panelSize = [customer.panelQuantity, customer.panelCapacity].filter(Boolean).join(' x ');
+  const panel = [customer.panelBrand, panelSize, customer.panelTechnology].filter(Boolean).join(' ');
+  const battery = customer.batteryInverter?.toLowerCase() === 'yes' ? 'Included' : customer.batteryInverter?.toLowerCase() === 'no' ? 'Not Included' : '';
+  const inverter = customer.directInverter?.toLowerCase() === 'yes' ? 'Rhino Solar Direct Inverter' : '';
+  const q={number,date:date.toISOString().slice(0,10),validTill:until.toISOString().slice(0,10),name,phone,address,state,capacity:capacityText,systemType:required('systemType',customer.systemType || 'On-Grid Rooftop'),phase:required('phase',customer.phase),category:required('category',customer.category),panel:required('panel',panel),inverter:required('inverter',inverter),battery:required('battery',battery),payment:required('payment',customer.paymentMode),advisor:required('advisor',customer.salesPersonName || user.name),advisorPhone:required('advisorPhone',customer.salesPersonMobile),remark:text(input.remark ?? customer.remark,300),pricePaise,centralPaise,statePaise};
   if(!bucket||!process.env.AWS_REGION)fail(503,'File storage is not configured');
   const body=await renderQuotation(q,c),key=`process-hub/${item.id}/quotations/${randomUUID()}.pdf`, docId=new Types.ObjectId();
   await s3.send(new PutObjectCommand({Bucket:bucket,Key:key,Body:body,ContentType:'application/pdf',ContentDisposition:'inline',CacheControl:'private, no-store',IfNoneMatch:'*'}));
